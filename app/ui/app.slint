@@ -1,0 +1,33 @@
+// Globalno stanje aplikacije: trenutna stranica, poruke, prozor; tasteri idu u Rust.
+import { Page } from "structs.slint";
+
+export global App {
+    in property <Page> top: Page.home;
+    in property <string> toast;
+    in property <bool> toast-shown;
+    // uzak ekran (telefon uspravno): drugačiji raspored nekih stranica
+    in property <bool> phone;
+    in property <bool> android;
+    in property <bool> fullscreen;
+    // poveća se kad stranica treba ponovo da uzme fokus tastature (npr. posle dijaloga)
+    in property <int> focus-seq;
+    // video (mpv) se crta ispod interfejsa
+    in property <bool> video-on;
+    // obaveštenje o novoj verziji (dole desno; ne gasi se samo, samo X ili ažuriranje)
+    in property <bool> update-shown;
+    in property <string> update-title;
+    in property <string> update-subtitle;
+    in property <bool> update-busy;
+    callback back();
+    callback toggle-fullscreen();
+    callback size-changed(length, length);
+    callback update-open();
+    callback update-dismiss();
+}
+
+// Tasteri sa stranica: Rust odlučuje šta se dešava (fokus, akcije). Vraća true ako je obrađeno.
+export global Keys {
+    callback key(Page, string, bool, bool, bool) -> bool;
+    // pušten taster (plejer: kraj premotavanja držanjem strelice)
+    callback release(Page, string);
+}

@@ -1,0 +1,184 @@
+// Redovi postera (CatalogRow + RowsView iz QML-a): početni ekran i pretraga.
+// Fokus (red/kolona) drži Rust; red sam pomera listu da fokusirani poster bude vidljiv.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Icon } from "widgets.slint";
+import { PosterCard } from "poster.slint";
+import { Row, Poster } from "structs.slint";
+
+export component CatalogRow inherits Rectangle {
+    in property <Row> data;
+    in property <int> row-index;
+    // red ima fokus (tastatura/daljinski)
+    in property <bool> active;
+    // red je blizu vidljivog dela stranice (tek tada se traže slike)
+    in property <bool> near;
+    callback open(int);
+    callback menu(int);
+    callback remove(int);
+    callback scrolled(length);
+
+    property <string> shape: data.items.length > 0 ? data.items[0].shape : "poster";
+    property <length> card-w: shape == "landscape" ? round(Theme.poster-h * 1.19 / 1px) * 1px : shape == "square" ? round(Theme.poster-h * 0.85 / 1px) * 1px : Theme.poster-w;
+    property <length> card-h: shape == "landscape" ? round(Theme.poster-h * 0.67 / 1px) * 1px : shape == "square" ? round(Theme.poster-h * 0.85 / 1px) * 1px : Theme.poster-h;
+    property <length> spacing: Theme.dp(14);
+    property <length> pitch: card-w + spacing;
+    property <length> pad: Theme.gutter-list;
+    property <length> name-h: Theme.sp(12) * 1.25;
+    property <length> list-h: max(Theme.dp(Theme.phone ? 194 : 215), card-h + Theme.dp(6) + name-h + Theme.dp(26));
+    property <int> hover-index: -1;
+    // vidljiv deo reda (za slike i virtuelizaciju)
+    property <length> view-x: -list.content-x;
+    property <length> margin: card-w * 4;
+
+    height: Theme.dp(12) + title.preferred-height + list-h;
+
+    title := Text {
+        x: Theme.gutter;
+        y: Theme.dp(12);
+        text: root.data.title;
+        color: Theme.text;
+        font-size: Theme.sp(18);
+        font-weight: 700;
+    }
+    if root.data.status != "": Text {
+        x: title.x + title.preferred-width + Theme.dp(12);
+        y: title.y + title.preferred-height - self.preferred-height - Theme.dp(2);
+        text: root.data.status;
+        color: Theme.text2;
+        font-size: Theme.sp(13);
+    }
+
+    function keep-visible() {
+        if (!root.active || root.data.focus < 0) {
+            return;
+        }
+        // kao positionViewAtIndex(..., ListView.Contain): poster ceo unutar [pad, širina - pad]
+        if (root.data.focus * root.pitch < -list.content-x) {
+            list.scroll-to({ x: root.data.focus * root.pitch, y: 0 }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        } else if (root.data.focus * root.pitch + root.card-w + root.pad * 2 > -list.content-x + list.width) {
+            list.scroll-to({ x: root.data.focus * root.pitch + root.card-w + root.pad * 2 - list.width, y: 0 }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        }
+    }
+    changed active => { root.keep-visible(); }
+    changed data => { root.keep-visible(); }
+
+    area := TouchArea {
+        y: title.y + title.preferred-height;
+        height: root.list-h;
+        mouse-cursor: default;
+        list := Flickable {
+            content-width: root.pad * 2 + max(0, root.data.items.length * root.pitch - root.spacing);
+            content-height: self.height;
+            changed content-x => { root.scrolled(-self.content-x); }
+            for item[j] in root.data.items: cell := Rectangle {
+                x: root.pad + j * root.pitch;
+                y: Theme.dp(14);
+                width: root.card-w;
+                height: root.list-h - Theme.dp(22);
+                z: (j == root.hover-index || (root.active && j == root.data.focus)) ? 2 : 0;
+                property <bool> on-screen: self.x + root.card-w > root.view-x - root.margin && self.x < root.view-x + list.width + root.margin;
+                if cell.on-screen: PosterCard {
+                    meta: item;
+                    focused: root.active && j == root.data.focus;
+                    removable: root.data.kind == "continue" || root.data.kind == "watchlist";
+                    near: root.near;
+                    open => { root.open(j); }
+                    menu => { root.menu(j); }
+                    remove => { root.remove(j); }
+                    hovered => { root.hover-index = j; }
+                }
+            }
+        }
+        // strelice za miš: listanje reda levo/desno
+        if area.has-hover && root.data.items.length > 0 && list.content-x < -1px: Rectangle {
+            x: Theme.dp(8);
+            y: (parent.height - self.height) / 2 - Theme.dp(10);
+            width: Theme.dp(40);
+            height: self.width;
+            border-radius: self.width / 2;
+            background: left-ta.has-hover ? Theme.accent : #000000b3;
+            Icon {
+                width: Theme.dp(26);
+                height: self.width;
+                path: Icons.chevron-left;
+                color: left-ta.has-hover ? Theme.accent-ink : Theme.text;
+            }
+            left-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    list.scroll-to({ x: -list.content-x - list.width * 0.8, y: 0 }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+                }
+            }
+        }
+        if area.has-hover && root.data.items.length > 0 && list.content-x > list.width - list.content-width + 1px: Rectangle {
+            x: parent.width - self.width - Theme.dp(8);
+            y: (parent.height - self.height) / 2 - Theme.dp(10);
+            width: Theme.dp(40);
+            height: self.width;
+            border-radius: self.width / 2;
+            background: right-ta.has-hover ? Theme.accent : #000000b3;
+            Icon {
+                width: Theme.dp(26);
+                height: self.width;
+                path: Icons.chevron-right;
+                color: right-ta.has-hover ? Theme.accent-ink : Theme.text;
+            }
+            right-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    list.scroll-to({ x: -list.content-x + list.width * 0.8, y: 0 }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+                }
+            }
+        }
+    }
+}
+
+// Redovi jedan ispod drugog, vertikalno skrolovanje; fokusiran red se drži u vidnom polju.
+export component RowsView inherits Rectangle {
+    in property <[Row]> rows;
+    in property <bool> has-focus;
+    in property <int> focus-row;
+    // povećava se kad treba skočiti na vrh (fokus prešao na navigaciju)
+    in property <int> top-seq;
+    callback open(int, int);
+    callback menu(int, int);
+    callback remove(int, int);
+    callback scrolled(int, length);
+    property <length> margin: self.height;
+
+    function keep-visible(top: length, h: length) {
+        if (flick.height <= 0) {
+            return;
+        }
+        if (top < -flick.content-y) {
+            flick.scroll-to({ x: 0, y: max(0, top - Theme.dp(8)) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        } else if (top + h > -flick.content-y + flick.height) {
+            flick.scroll-to({ x: 0, y: top + h - flick.height + Theme.dp(8) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        }
+    }
+    changed top-seq => { flick.scroll-to({ x: 0, y: 0 }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth); }
+
+    flick := Flickable {
+        content-height: col.preferred-height + Theme.dp(64);
+        col := VerticalLayout {
+            width: flick.width;
+            for r[i] in root.rows: CatalogRow {
+                data: r;
+                row-index: i;
+                active: root.has-focus && i == root.focus-row;
+                near: self.y + self.height > -flick.content-y - root.margin && self.y < -flick.content-y + flick.height + root.margin;
+                changed active => {
+                    if (self.active) {
+                        root.keep-visible(self.y, self.height);
+                    }
+                }
+                open(j) => { root.open(i, j); }
+                menu(j) => { root.menu(i, j); }
+                remove(j) => { root.remove(i, j); }
+                scrolled(x) => { root.scrolled(i, x); }
+            }
+        }
+    }
+}

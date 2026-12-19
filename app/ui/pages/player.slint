@@ -1,0 +1,747 @@
+// Plejer (PlayerPage.qml): video je ispod (mpv crta pre Slint elemenata); preko njega titl,
+// kontrole, uvod, lista epizoda. Logika je u Rust-u (player/controller.rs).
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon, BackButton, TvButton, PlayerRound, PlayerAction, Spinner } from "../widgets.slint";
+import { EpisodesView } from "../lists.slint";
+import { SubLine, Span, Episode, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global PlayerState {
+    in property <bool> active;
+    in property <string> title;
+    in property <string> subtitle;
+    // vreme u ms
+    in property <int> position;
+    in property <int> duration;
+    in property <int> buffered;
+    in property <string> position-text: "0:00";
+    in property <string> duration-text: "--:--";
+    in property <bool> playing;
+    in property <bool> buffering;
+    in property <bool> seekable;
+    in property <string> torrent-status;
+    in property <string> stats-text;
+    in property <string> hint;
+    in property <float> intro-start: -1;
+    in property <float> intro-end: -1;
+    in property <bool> skip-visible;
+    in property <[SubLine]> sub-lines;
+    // visina slova titla = faktor × visina prozora
+    in property <float> sub-size-factor: 0.052;
+    in property <bool> has-next;
+    in property <bool> has-episodes;
+    in property <int> volume: 100;
+    in property <bool> muted;
+    in property <bool> external-mode;
+    in property <bool> controls-visible;
+    in property <bool> cursor-hidden;
+    in property <bool> fullscreen;
+    // fokus: 0 stranica, 1 nazad, 2 −10, 3 pauza, 4 +10, 5 vremenska linija, 10–16 dugmad
+    // (titlovi, audio, prikaz, eksterni, ceo ekran, epizode, sledeća), 20 zvuk, 21 klizač, 30 preskoči uvod, 40 završi
+    in property <int> focus;
+    // lista epizoda
+    in property <bool> episodes-open;
+    in property <string> episodes-title: "Epizode";
+    in property <[string]> seasons;
+    in property <int> season-index;
+    in property <[Episode]> episodes;
+    in property <int> ep-zone: 1;
+    in property <int> season-focus;
+    in property <int> ep-current;
+    in property <int> center-seq;
+    callback back();
+    callback close();
+    callback toggle-play();
+    callback scrub(int);
+    callback seek-fraction(float);
+    callback click-video();
+    callback double-click-video();
+    callback right-click-video();
+    callback wheel-video(length);
+    callback subtitles();
+    callback audio();
+    callback resize();
+    callback external();
+    callback toggle-fullscreen();
+    callback show-episodes();
+    callback next();
+    callback skip-intro();
+    callback set-volume(int);
+    callback toggle-mute();
+    callback dragging(bool);
+    callback close-episodes();
+    callback episode-pick(int);
+    callback season-pick(int);
+    callback sub-lift(float);
+    callback tap();
+    pure callback format-time(int) -> string;
+}
+
+// Vremenska linija (MarkedSeekBar): napredak narandžasto, učitano belo, uvod svetloplavo.
+component SeekBar inherits Rectangle {
+    in property <float> value;
+    in property <float> buffered;
+    in property <float> mark-start: -1;
+    in property <float> mark-end: -1;
+    in property <bool> focused;
+    out property <bool> dragging: ta.pressed;
+    callback seek(float);
+    height: Theme.dp(32);
+    property <float> drag-value;
+    property <float> shown: ta.pressed ? drag-value : value;
+    property <length> track-x: Theme.dp(8);
+    property <length> track-w: root.width - Theme.dp(16);
+    pure function frac(x: length) -> float {
+        return max(0, min(1, (x - root.track-x) / max(1px, root.track-w)));
+    }
+    track := Rectangle {
+        x: root.track-x;
+        width: root.track-w;
+        height: Theme.dp(4);
+        border-radius: self.height / 2;
+        background: #ffffff55;
+        Rectangle {
+            x: 0;
+            width: parent.width * max(0, min(1, root.buffered));
+            border-radius: self.height / 2;
+            background: #ffffff99;
+        }
+        Rectangle {
+            x: 0;
+            width: parent.width * max(0, min(1, root.shown));
+            border-radius: self.height / 2;
+            background: Theme.accent;
+        }
+        // uvod epizode — iznad napretka, kružić ponovo preko njega
+        if root.mark-start >= 0 && root.mark-end > root.mark-start: Rectangle {
+            x: parent.width * max(0, min(1, root.mark-start));
+            width: max(parent.width * (min(1, root.mark-end) - max(0, root.mark-start)), self.height);
+            border-radius: self.height / 2;
+            background: Theme.mark;
+        }
+        thumb := Rectangle {
+            width: Theme.dp(root.focused || ta.has-hover || ta.pressed ? 18 : 14);
+            height: self.width;
+            x: parent.width * max(0, min(1, root.shown)) - self.width / 2;
+            border-radius: self.width / 2;
+            background: root.focused ? #ffffff : Theme.accent;
+            animate width { duration: 90ms; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.drag-value = root.frac(self.mouse-x);
+            }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                root.drag-value = root.frac(self.mouse-x);
+                root.seek(root.drag-value);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-value = root.frac(self.mouse-x);
+            }
+        }
+        changed pressed => { PlayerState.dragging(self.pressed); }
+    }
+    // pregled vremena iznad linije dok se miš kreće preko nje
+    if ta.has-hover || ta.pressed: tip := Rectangle {
+        property <float> f: ta.pressed ? root.drag-value : root.frac(ta.mouse-x);
+        width: preview.preferred-width + Theme.dp(16);
+        height: preview.preferred-height + Theme.dp(8);
+        x: max(0, min(root.width - self.width, root.track-x + root.track-w * self.f - self.width / 2));
+        y: -self.height - Theme.dp(6);
+        border-radius: Theme.dp(6);
+        background: #101420e6;
+        preview := Text {
+            text: PlayerState.format-time(round(tip.f * PlayerState.duration));
+            color: Theme.text;
+            font-size: Theme.sp(13);
+        }
+    }
+}
+
+// Jačina zvuka: ikonica = isključi/uključi zvuk, klizač 0–130 % (oznaka na 100 %).
+component VolumeControl inherits HorizontalLayout {
+    in property <int> volume: 100;
+    in property <bool> muted;
+    in property <bool> mute-focused;
+    in property <bool> slider-focused;
+    out property <bool> dragging: sl-ta.pressed;
+    spacing: Theme.dp(2);
+    property <int> max-volume: 130;
+    property <string> icon-path: root.muted || root.volume == 0 ? Icons.volume-off : (root.volume < 40 ? Icons.volume-mute : (root.volume < 80 ? Icons.volume-down : Icons.audio));
+    Rectangle {
+        width: Theme.dp(44);
+        height: Theme.dp(44);
+        border-radius: Theme.dp(8);
+        background: root.mute-focused ? #ffffff : (mute-ta.pressed ? #ffffff33 : (mute-ta.has-hover ? #ffffff22 : transparent));
+        Icon {
+            width: Theme.dp(22);
+            height: self.width;
+            path: root.icon-path;
+            color: root.mute-focused ? #0b0e14 : #ffffff;
+        }
+        mute-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { PlayerState.toggle-mute(); }
+        }
+    }
+    slider := Rectangle {
+        width: Theme.dp(120);
+        height: Theme.dp(44);
+        border-radius: Theme.dp(8);
+        background: root.slider-focused ? #ffffff22 : transparent;
+        border-width: root.slider-focused ? Theme.dp(1.5) : 0;
+        border-color: #ffffffcc;
+        property <float> frac: max(0, min(1, (root.muted ? 0 : root.volume) / root.max-volume));
+        property <bool> lit: root.slider-focused || sl-ta.has-hover || sl-ta.pressed;
+        Rectangle {
+            x: Theme.dp(10);
+            width: parent.width - Theme.dp(20);
+            height: Theme.dp(4);
+            border-radius: self.height / 2;
+            background: #ffffff55;
+            Rectangle {
+                x: 0;
+                width: parent.width * slider.frac;
+                border-radius: self.height / 2;
+                background: root.muted ? #ffffff88 : Theme.accent;
+            }
+            // 100 %
+            Rectangle {
+                x: parent.width * 100 / root.max-volume - self.width / 2;
+                width: Theme.dp(2);
+                height: Theme.dp(10);
+                border-radius: self.width / 2;
+                background: #ffffff88;
+            }
+            Rectangle {
+                width: Theme.dp(slider.lit ? 16 : 12);
+                height: self.width;
+                x: parent.width * slider.frac - self.width / 2;
+                border-radius: self.width / 2;
+                background: root.slider-focused ? #ffffff : Theme.accent;
+                animate width { duration: Theme.ultra ? 0ms : 90ms; }
+            }
+        }
+        sl-ta := TouchArea {
+            mouse-cursor: pointer;
+            pure function value-at(x: length) -> int {
+                return round(max(0, min(1, (x - Theme.dp(10)) / (slider.width - Theme.dp(20)))) * root.max-volume);
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    PlayerState.set-volume(self.value-at(self.mouse-x));
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    PlayerState.set-volume(self.value-at(self.mouse-x));
+                }
+            }
+            changed pressed => { PlayerState.dragging(self.pressed); }
+            scroll-event(e) => {
+                if (e.delta-y > 0) {
+                    PlayerState.set-volume(min(root.max-volume, root.volume + 5));
+                } else if (e.delta-y < 0) {
+                    PlayerState.set-volume(max(0, root.volume - 5));
+                }
+                return EventResult.accept;
+            }
+        }
+        // procenat iznad klizača dok se koristi
+        if slider.lit: Rectangle {
+            width: pct.preferred-width + Theme.dp(16);
+            height: pct.preferred-height + Theme.dp(8);
+            y: -self.height - Theme.dp(2);
+            border-radius: Theme.dp(6);
+            background: #101420e6;
+            pct := Text {
+                color: Theme.text;
+                font-size: Theme.sp(13);
+                text: root.muted ? "Isključen" : root.volume + " %";
+            }
+        }
+    }
+}
+
+// Red titla: jedan stil = tekst sa prelamanjem (centriran); više stilova u redu = delovi jedan do drugog.
+component SubRow inherits VerticalLayout {
+    in property <SubLine> line;
+    in property <length> size;
+    property <length> outline: max(1.5px, root.size * 0.09);
+    if root.line.single: Text {
+        text: root.line.spans.length > 0 ? root.line.spans[0].text : root.line.plain;
+        color: root.line.spans.length > 0 && root.line.spans[0].has-color ? root.line.spans[0].color : #ffffff;
+        font-size: root.size;
+        font-weight: root.line.spans.length > 0 && root.line.spans[0].bold ? 700 : 500;
+        font-italic: root.line.spans.length > 0 && root.line.spans[0].italic;
+        stroke: #000000;
+        stroke-width: root.outline;
+        stroke-style: outside;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+    if !root.line.single: HorizontalLayout {
+        alignment: center;
+        for s in root.line.spans: Text {
+            text: s.text;
+            color: s.has-color ? s.color : #ffffff;
+            font-size: root.size;
+            font-weight: s.bold ? 700 : 500;
+            font-italic: s.italic;
+            stroke: #000000;
+            stroke-width: root.outline;
+            stroke-style: outside;
+        }
+    }
+}
+
+export component PlayerPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.player, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    key-released(e) => {
+        Keys.release(Page.player, e.text);
+        return EventResult.reject;
+    }
+    property <length> gutter: Theme.dp(32);
+
+    // video ispod: klik = pauza (dupli = ceo ekran), desni klik = titlovi, točkić = jačina zvuka
+    video-ta := TouchArea {
+        mouse-cursor: PlayerState.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                PlayerState.right-click-video();
+            }
+        }
+        clicked => {
+            if (App.android) {
+                PlayerState.tap();
+            } else {
+                click-timer.running = true;
+            }
+        }
+        double-clicked => {
+            click-timer.running = false;
+            PlayerState.double-click-video();
+        }
+        scroll-event(e) => {
+            PlayerState.wheel-video(e.delta-y);
+            return EventResult.accept;
+        }
+        click-timer := Timer {
+            interval: 250ms;
+            running: false;
+            triggered => {
+                self.running = false;
+                PlayerState.click-video();
+            }
+        }
+    }
+
+    // titl sa addona
+    property <length> bottom-bar-h: bottom-col.preferred-height + Theme.dp(44) + Theme.dp(10);
+    property <length> sub-lift: PlayerState.controls-visible ? max(0, root.bottom-bar-h - Theme.dp(36) - root.height * 0.07) : 0;
+    changed sub-lift => { PlayerState.sub-lift(root.sub-lift / max(1px, root.height)); }
+    property <length> sub-bottom: root.height * 0.07 + root.sub-lift;
+    animate sub-bottom { duration: Theme.ultra ? 0ms : 150ms; }
+    if PlayerState.sub-lines.length > 0: subs := VerticalLayout {
+        property <length> size: max(12px, PlayerState.sub-size-factor * root.height);
+        width: root.width * 0.9;
+        x: (root.width - self.width) / 2;
+        y: root.height - root.sub-bottom - self.preferred-height;
+        height: self.preferred-height;
+        alignment: end;
+        spacing: 0;
+        for l in PlayerState.sub-lines: SubRow {
+            line: l;
+            size: subs.size;
+        }
+    }
+
+    // status torrenta (pripremanje)
+    if PlayerState.torrent-status != "": Rectangle {
+        width: min(torrent-text.preferred-width, Theme.dp(560)) + Theme.dp(40);
+        height: torrent-text.preferred-height + Theme.dp(20);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + Theme.dp(150);
+        border-radius: Theme.dp(20);
+        background: Theme.hint-bg;
+        torrent-text := Text {
+            width: min(self.preferred-width, Theme.dp(560));
+            text: PlayerState.torrent-status;
+            color: Theme.text;
+            font-size: Theme.sp(15);
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    // eksterni plejer pušta torrent
+    if PlayerState.external-mode: VerticalLayout {
+        x: (root.width - self.preferred-width) / 2;
+        y: (root.height - self.preferred-height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: Theme.dp(16);
+        Text {
+            horizontal-alignment: center;
+            text: "Pušta se u eksternom plejeru";
+            color: Theme.text;
+            font-size: Theme.sp(22);
+        }
+        Text {
+            horizontal-alignment: center;
+            text: "Torrent se preuzima dok je ova stranica otvorena.";
+            color: Theme.text2;
+            font-size: Theme.sp(15);
+        }
+        HorizontalLayout {
+            alignment: center;
+            TvButton {
+                text: "Završi";
+                focused: PlayerState.focus == 40;
+                clicked => { PlayerState.close(); }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- kontrole
+    controls := Rectangle {
+        opacity: PlayerState.controls-visible ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.ultra ? 0ms : 150ms; }
+
+        // gornja traka
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: top-row.preferred-height + Theme.dp(16) + Theme.dp(36);
+            background: @linear-gradient(180deg, #000000d9 0%, #00000000 100%);
+            top-row := HorizontalLayout {
+                x: root.gutter;
+                y: Theme.dp(16);
+                width: parent.width - root.gutter * 2;
+                height: self.preferred-height;
+                spacing: Theme.dp(14);
+                BackButton {
+                    y: (parent.height - self.height) / 2;
+                    focused: PlayerState.focus == 1;
+                    clicked => { PlayerState.close(); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: PlayerState.title;
+                        color: Theme.text;
+                        font-size: Theme.sp(19);
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: PlayerState.subtitle;
+                        color: Theme.text2;
+                        font-size: Theme.sp(13);
+                        overflow: elide;
+                    }
+                }
+                if PlayerState.stats-text != "": Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: stats-row.preferred-width + Theme.dp(22);
+                    height: stats-row.preferred-height + Theme.dp(12);
+                    border-radius: Theme.dp(14);
+                    background: #00000099;
+                    stats-row := HorizontalLayout {
+                        x: Theme.dp(11);
+                        y: Theme.dp(6);
+                        spacing: Theme.dp(6);
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.dp(16);
+                            height: self.width;
+                            path: Icons.down;
+                            color: Theme.accent;
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            text: PlayerState.stats-text;
+                            color: Theme.text;
+                            font-size: Theme.sp(13);
+                        }
+                    }
+                }
+            }
+        }
+
+        // sredina: −10 / pauza / +10
+        HorizontalLayout {
+            x: (parent.width - self.preferred-width) / 2;
+            y: (parent.height - self.preferred-height) / 2;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            spacing: Theme.dp(44);
+            alignment: center;
+            PlayerRound {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.replay;
+                label: "10";
+                focused: PlayerState.focus == 2;
+                clicked => { PlayerState.scrub(-10000); }
+            }
+            PlayerRound {
+                width: Theme.dp(76);
+                height: Theme.dp(76);
+                icon-size: Theme.dp(44);
+                icon: PlayerState.playing ? Icons.pause : Icons.play;
+                dim-icon: PlayerState.buffering;
+                focused: PlayerState.focus == 3;
+                clicked => { PlayerState.toggle-play(); }
+            }
+            PlayerRound {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.forward;
+                label: "10";
+                focused: PlayerState.focus == 4;
+                clicked => { PlayerState.scrub(10000); }
+            }
+        }
+
+        // donja traka
+        Rectangle {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width;
+            height: root.bottom-bar-h;
+            background: @linear-gradient(180deg, #00000000 0%, #000000e6 100%);
+            bottom-col := VerticalLayout {
+                x: root.gutter;
+                width: parent.width - root.gutter * 2;
+                y: parent.height - self.preferred-height - Theme.dp(10);
+                height: self.preferred-height;
+                spacing: Theme.dp(2);
+                HorizontalLayout {
+                    spacing: Theme.dp(8);
+                    Text {
+                        vertical-alignment: center;
+                        text: PlayerState.position-text;
+                        color: Theme.text;
+                        font-size: Theme.sp(14);
+                    }
+                    seek := SeekBar {
+                        horizontal-stretch: 1;
+                        value: PlayerState.duration > 0 ? PlayerState.position / PlayerState.duration : 0;
+                        buffered: PlayerState.duration > 0 ? PlayerState.buffered / PlayerState.duration : 0;
+                        mark-start: PlayerState.intro-start;
+                        mark-end: PlayerState.intro-end;
+                        focused: PlayerState.focus == 5;
+                        seek(f) => { PlayerState.seek-fraction(f); }
+                    }
+                    Text {
+                        vertical-alignment: center;
+                        text: PlayerState.duration-text;
+                        color: Theme.text;
+                        font-size: Theme.sp(14);
+                    }
+                }
+                action-bar := Rectangle {
+                    height: Theme.dp(48);
+                    // uzak prozor: samo ikonice (natpisi bi se preklopili)
+                    property <length> full: a-subs.full-width + a-audio.full-width + a-resize.full-width + a-ext.full-width + a-full.full-width
+                        + (PlayerState.has-episodes ? Theme.dp(22) + Theme.dp(8) + Theme.dp(80) : 0) + (PlayerState.has-next ? Theme.dp(22) + Theme.dp(8) + Theme.dp(80) : 0)
+                        + Theme.dp(4) * 7 + Theme.dp(10) + Theme.dp(166) + Theme.dp(32);
+                    property <bool> compact: self.full > self.width;
+                    HorizontalLayout {
+                        x: 0;
+                        y: (parent.height - self.preferred-height) / 2;
+                        width: self.preferred-width;
+                        height: self.preferred-height;
+                        spacing: Theme.dp(4);
+                        a-subs := PlayerAction {
+                            compact: action-bar.compact;
+                            icon: Icons.subtitles;
+                            text: "Titlovi";
+                            focused: PlayerState.focus == 10;
+                            clicked => { PlayerState.subtitles(); }
+                        }
+                        a-audio := PlayerAction {
+                            compact: action-bar.compact;
+                            icon: Icons.audio;
+                            text: "Audio";
+                            focused: PlayerState.focus == 11;
+                            clicked => { PlayerState.audio(); }
+                        }
+                        a-resize := PlayerAction {
+                            compact: action-bar.compact;
+                            icon: Icons.aspect;
+                            text: "Prikaz";
+                            focused: PlayerState.focus == 12;
+                            clicked => { PlayerState.resize(); }
+                        }
+                        a-ext := PlayerAction {
+                            compact: action-bar.compact;
+                            icon: Icons.external;
+                            text: "Eksterni";
+                            focused: PlayerState.focus == 13;
+                            clicked => { PlayerState.external(); }
+                        }
+                        a-full := PlayerAction {
+                            compact: action-bar.compact;
+                            icon: PlayerState.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+                            text: "Ceo ekran";
+                            focused: PlayerState.focus == 14;
+                            clicked => { PlayerState.toggle-fullscreen(); }
+                        }
+                    }
+                    HorizontalLayout {
+                        x: parent.width - self.preferred-width;
+                        y: (parent.height - self.preferred-height) / 2;
+                        width: self.preferred-width;
+                        height: self.preferred-height;
+                        spacing: Theme.dp(4);
+                        if PlayerState.has-episodes: PlayerAction {
+                            compact: action-bar.compact;
+                            icon: Icons.episodes;
+                            text: "Epizode";
+                            focused: PlayerState.focus == 15;
+                            clicked => { PlayerState.show-episodes(); }
+                        }
+                        if PlayerState.has-next: PlayerAction {
+                            compact: action-bar.compact;
+                            icon: Icons.next;
+                            text: "Sledeća";
+                            focused: PlayerState.focus == 16;
+                            clicked => { PlayerState.next(); }
+                        }
+                        Rectangle {
+                            width: Theme.dp(10);
+                        }
+                        volume := VolumeControl {
+                            volume: PlayerState.volume;
+                            muted: PlayerState.muted;
+                            mute-focused: PlayerState.focus == 20;
+                            slider-focused: PlayerState.focus == 21;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- preskoči uvod
+    if PlayerState.skip-visible: skip := Rectangle {
+        property <bool> lit: PlayerState.focus == 30 || !PlayerState.controls-visible || skip-ta.has-hover;
+        width: skip-row.preferred-width + Theme.dp(40);
+        height: Theme.dp(48);
+        x: root.width - self.width - root.gutter;
+        property <length> bm: Theme.dp(44) + (PlayerState.controls-visible ? max(0, root.bottom-bar-h - Theme.dp(82)) : 0);
+        animate bm { duration: Theme.ultra ? 0ms : 150ms; }
+        y: root.height - self.height - self.bm;
+        border-radius: Theme.dp(24);
+        background: self.lit ? Theme.accent : Theme.hint-bg;
+        border-width: self.lit ? 0 : Theme.dp(1.5);
+        border-color: #ffffffcc;
+        skip-row := HorizontalLayout {
+            x: Theme.dp(20);
+            spacing: Theme.dp(10);
+            Icon {
+                y: (parent.height - self.height) / 2;
+                width: Theme.dp(22);
+                height: self.width;
+                path: Icons.next;
+                color: skip.lit ? Theme.accent-ink : Theme.text;
+            }
+            Text {
+                vertical-alignment: center;
+                text: "Preskoči uvod";
+                font-size: Theme.sp(16);
+                font-weight: 700;
+                color: skip.lit ? Theme.accent-ink : Theme.text;
+            }
+        }
+        skip-ta := TouchArea {
+            mouse-cursor: PlayerState.cursor-hidden ? MouseCursor.none : MouseCursor.pointer;
+            clicked => { PlayerState.skip-intro(); }
+        }
+    }
+
+    if PlayerState.buffering && !PlayerState.external-mode: Spinner {
+        width: Theme.dp(56);
+        height: Theme.dp(56);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+    }
+
+    // kratka poruka gore
+    if PlayerState.hint != "": Rectangle {
+        width: min(hint-text.preferred-width + Theme.dp(40), root.width - Theme.dp(80));
+        height: hint-text.preferred-height + Theme.dp(20);
+        x: (root.width - self.width) / 2;
+        y: Theme.dp(84);
+        border-radius: Theme.dp(20);
+        background: Theme.hint-bg;
+        hint-text := Text {
+            width: min(self.preferred-width, root.width - Theme.dp(120));
+            text: PlayerState.hint;
+            color: Theme.text;
+            font-size: Theme.sp(15);
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+
+    // ---------------------------------------------------------------- lista epizoda
+    if PlayerState.episodes-open: Rectangle {
+        Rectangle {
+            background: #00000099;
+            TouchArea {
+                clicked => { PlayerState.close-episodes(); }
+            }
+        }
+        panel := Rectangle {
+            width: min(Theme.dp(420), root.width);
+            height: parent.height;
+            x: parent.width - self.width;
+            background: #0B0E14F2;
+            TouchArea { }
+            VerticalLayout {
+                padding-left: Theme.dp(20);
+                padding-right: Theme.dp(32);
+                padding-top: Theme.dp(16);
+                spacing: Theme.dp(10);
+                HorizontalLayout {
+                    Text {
+                        vertical-alignment: center;
+                        text: PlayerState.episodes-title;
+                        color: Theme.text;
+                        font-size: Theme.sp(20);
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    BackButton {
+                        icon: Icons.close;
+                        clicked => { PlayerState.close-episodes(); }
+                    }
+                }
+                EpisodesView {
+                    vertical-stretch: 1;
+                    seasons: PlayerState.seasons;
+                    season-index: PlayerState.season-index;
+                    episodes: PlayerState.episodes;
+                    zone: PlayerState.ep-zone;
+                    chip-focus: PlayerState.season-focus;
+                    current: PlayerState.ep-current;
+                    center-seq: PlayerState.center-seq;
+                    pick(i) => { PlayerState.episode-pick(i); }
+                    menu(i) => { PlayerState.episode-pick(i); }
+                    pick-season(i) => { PlayerState.season-pick(i); }
+                }
+            }
+        }
+    }
+}

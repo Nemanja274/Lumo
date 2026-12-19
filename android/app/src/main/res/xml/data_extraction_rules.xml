@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: ključ Stremio sesije ostaje samo na ovom uređaju (ni rezervna kopija ni prenos na novi uređaj).
+     Preuzeti video zapisi (i spisak sa linkovima izvora) se ne kopiraju. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="stremio.json" />
+        <exclude domain="file" path="stremio.json.tmp" />
+        <exclude domain="file" path="stremio_sync.json" />
+        <exclude domain="file" path="stremio_sync.json.tmp" />
+        <exclude domain="file" path="downloads.json" />
+        <exclude domain="file" path="downloads.json.tmp" />
+        <exclude domain="external" path="Movies/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="stremio.json" />
+        <exclude domain="file" path="stremio.json.tmp" />
+        <exclude domain="file" path="stremio_sync.json" />
+        <exclude domain="file" path="stremio_sync.json.tmp" />
+        <exclude domain="file" path="downloads.json" />
+        <exclude domain="file" path="downloads.json.tmp" />
+        <exclude domain="external" path="Movies/" />
+    </device-transfer>
+</data-extraction-rules>

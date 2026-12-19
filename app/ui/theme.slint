@@ -1,0 +1,35 @@
+// Boje i mere iz Android verzije (colors.xml / dimens.xml). dp() skalira kao Theme.qml.
+
+export global Theme {
+    out property <color> bg: #0B0E14;
+    out property <color> surface: #171C27;
+    out property <color> accent: #FFB547;
+    out property <color> accent-ink: #14171F;
+    out property <color> text: #F2F4F8;
+    out property <color> text2: #A7AFC0;
+    out property <color> item: #ffffff14;
+    out property <color> item-focused: #ffffff30;
+    out property <color> chip-selected: #ffb54733;
+    out property <color> hint-bg: #101420d9;
+    out property <color> mark: #6CB4FF;
+
+    in-out property <float> scale: 1.0;
+    // Ultra performance: bez animacija
+    in-out property <bool> ultra: false;
+    // Android TV / projektor: veći fokus, bez lebdenja miša
+    in-out property <bool> tv: false;
+    // telefon uspravno: uže ivice i manji posteri (values-port/dimens.xml)
+    in-out property <bool> phone: false;
+    out property <duration> anim: ultra ? 0ms : 140ms;
+
+    public pure function dp(v: float) -> length {
+        return round(v * scale) * 1px;
+    }
+    public pure function sp(v: float) -> length {
+        return round(v * scale) * 1px;
+    }
+    out property <length> gutter: dp(phone ? 16 : 48);
+    out property <length> gutter-list: dp(phone ? 12 : 44);
+    out property <length> poster-w: dp(phone ? 104 : 118);
+    out property <length> poster-h: dp(phone ? 156 : 177);
+}

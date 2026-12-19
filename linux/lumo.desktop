@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Lumo
+GenericName=Filmovi i serije
+Comment=Stremio addoni, torrent strim, titlovi i preskakanje uvoda
+Exec=lumo
+Icon=lumo
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=stremio;film;serija;torrent;
+StartupWMClass=lumo
+StartupNotify=true

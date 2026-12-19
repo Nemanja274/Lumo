@@ -1,0 +1,147 @@
+// Addoni (AddonsPage.qml): dodavanje preko linka, uvoz iz Stremio naloga, osvežavanje, redosled.
+import { Theme } from "../theme.slint";
+import { BackButton, TvButton, ListCard } from "../widgets.slint";
+import { AddonRow, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global AddonsState {
+    in property <[AddonRow]> addons;
+    in property <string> status;
+    // 0 nazad, 1 dugmad (0 dodaj, 1 uvezi, 2 osveži), 2 lista
+    in property <int> zone: 1;
+    in property <int> index;
+    in property <int> current;
+    callback back();
+    callback add();
+    callback import();
+    callback refresh();
+    callback pick(int);
+}
+
+export component AddonsPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.addons, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    property <length> mx: App.phone ? Theme.dp(16) : Theme.dp(48);
+    property <length> inner-w: root.width - root.mx * 2;
+    left := VerticalLayout {
+        x: root.mx;
+        y: Theme.dp(32);
+        width: App.phone ? root.inner-w : (root.inner-w - Theme.dp(36)) * 0.36;
+        height: self.preferred-height;
+        spacing: Theme.dp(10);
+        HorizontalLayout {
+            spacing: Theme.dp(14);
+            alignment: start;
+            BackButton {
+                y: (parent.height - self.height) / 2;
+                focused: AddonsState.zone == 0;
+                clicked => { AddonsState.back(); }
+            }
+            Text {
+                vertical-alignment: center;
+                text: "Addoni";
+                color: Theme.text;
+                font-size: Theme.sp(App.phone ? 24 : 28);
+            }
+        }
+        Rectangle {
+            height: App.phone ? 0 : Theme.dp(10);
+        }
+        TvButton {
+            block: true;
+            text: "Dodaj preko linka";
+            focused: AddonsState.zone == 1 && AddonsState.index == 0;
+            clicked => { AddonsState.add(); }
+        }
+        TvButton {
+            block: true;
+            text: "Uvezi iz Stremio naloga";
+            focused: AddonsState.zone == 1 && AddonsState.index == 1;
+            clicked => { AddonsState.import(); }
+        }
+        TvButton {
+            block: true;
+            text: "Osveži addone";
+            focused: AddonsState.zone == 1 && AddonsState.index == 2;
+            clicked => { AddonsState.refresh(); }
+        }
+        if !App.phone: Rectangle {
+            height: info.preferred-height + Theme.dp(32);
+            border-radius: Theme.dp(8);
+            background: Theme.surface;
+            info := Text {
+                x: Theme.dp(16);
+                y: Theme.dp(16);
+                width: parent.width - Theme.dp(32);
+                text: "Addon dodaješ linkom do njegovog manifest.json (npr. iz Stremio kataloga addona), ili uvozom svih addona iz Stremio naloga.\n\nRedosled je prioritet: detalji se uzimaju iz prvog addona koji ih ima, a izvori se prikazuju redom addona.";
+                color: Theme.text;
+                font-size: Theme.sp(14);
+                wrap: word-wrap;
+            }
+        }
+        if AddonsState.status != "": Text {
+            text: AddonsState.status;
+            color: Theme.accent;
+            font-size: Theme.sp(14);
+            wrap: word-wrap;
+        }
+    }
+    list := Flickable {
+        x: App.phone ? root.mx : left.x + left.width + Theme.dp(36);
+        y: App.phone ? left.y + left.height + Theme.dp(12) : Theme.dp(32);
+        width: App.phone ? root.inner-w : (root.inner-w - Theme.dp(36)) * 0.64;
+        height: root.height - self.y - Theme.dp(24);
+        content-height: col.preferred-height + Theme.dp(24);
+        col := VerticalLayout {
+            spacing: Theme.dp(8);
+            padding-left: Theme.dp(8);
+            padding-right: Theme.dp(8);
+            for a[i] in AddonsState.addons: ListCard {
+                current: AddonsState.zone == 2 && i == AddonsState.current;
+                property <bool> is-cur: self.current;
+                changed is-cur => {
+                    if (self.is-cur) {
+                        if (self.y < -list.content-y) {
+                            list.scroll-to({ x: 0, y: self.y }, ScrollBehavior.instant);
+                        } else if (self.y + self.height > -list.content-y + list.height) {
+                            list.scroll-to({ x: 0, y: self.y + self.height - list.height + Theme.dp(8) }, ScrollBehavior.instant);
+                        }
+                    }
+                }
+                height: acol.preferred-height + Theme.dp(24);
+                clicked => { AddonsState.pick(i); }
+                menu => { AddonsState.pick(i); }
+                acol := VerticalLayout {
+                    x: Theme.dp(16);
+                    y: Theme.dp(12);
+                    width: parent.width - Theme.dp(32);
+                    height: self.preferred-height;
+                    spacing: Theme.dp(4);
+                    Text {
+                        text: a.name;
+                        color: Theme.text;
+                        font-size: Theme.sp(16);
+                        overflow: elide;
+                    }
+                    Text {
+                        text: a.description;
+                        color: Theme.text2;
+                        font-size: Theme.sp(13);
+                        wrap: word-wrap;
+                        overflow: elide;
+                        max-height: Theme.sp(13) * 1.3 * 2;
+                    }
+                    if a.caps != "": Text {
+                        text: a.caps;
+                        color: Theme.accent;
+                        font-size: Theme.sp(12);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,283 @@
+// Dijalozi (DialogFrame, MenuDialog, MultiDialog, InputDialog iz QML-a). Stanje i tasteri su u Rust-u.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Icon, TvButton } from "widgets.slint";
+import { App } from "app.slint";
+
+export global Dialog {
+    // 0 nema, 1 meni/izbor (lista), 2 kućice (više izbora), 3 poruka, 4 unos teksta, 5 prijava
+    in property <int> kind;
+    in property <bool> radio;
+    in property <string> title;
+    in property <string> message;
+    in property <[string]> options;
+    in property <int> selected: -1;
+    in property <[bool]> checked;
+    in property <[string]> buttons;
+    // 0 lista / polja, 1 dugmad
+    in property <int> zone;
+    in property <int> index;
+    in property <int> button;
+    in-out property <string> text1;
+    in-out property <string> text2;
+    in property <string> hint1;
+    in property <string> hint2;
+    in property <bool> password1;
+    // poveća se pri svakom otvaranju (fokus, izbor teksta)
+    in property <int> seq;
+    callback pick(int);
+    callback press(int);
+    callback dismiss();
+    callback key(string, bool) -> bool;
+    callback field-accepted(int);
+    callback hover-option(int);
+}
+
+component OptionRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    in property <int> mark; // 0 ništa, 1 radio, 2 kućica
+    in property <bool> on;
+    callback clicked();
+    callback hovered();
+    out property <bool> lit: current || ta.has-hover;
+    height: max(Theme.dp(46), label.preferred-height + Theme.dp(20));
+    border-radius: Theme.dp(8);
+    background: lit ? Theme.item-focused : transparent;
+    border-width: current ? Theme.dp(2) : 0;
+    border-color: Theme.accent;
+    HorizontalLayout {
+        padding-left: Theme.dp(14);
+        padding-right: Theme.dp(14);
+        spacing: Theme.dp(12);
+        if root.mark == 1: Rectangle {
+            y: (root.height - self.height) / 2;
+            width: Theme.dp(20);
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: Theme.dp(2);
+            border-color: root.on ? Theme.accent : Theme.text2;
+            Rectangle {
+                visible: root.on;
+                width: parent.width / 2;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent;
+            }
+        }
+        if root.mark == 2: Rectangle {
+            y: (root.height - self.height) / 2;
+            width: Theme.dp(20);
+            height: self.width;
+            border-radius: Theme.dp(4);
+            background: root.on ? Theme.accent : transparent;
+            border-width: Theme.dp(2);
+            border-color: root.on ? Theme.accent : Theme.text2;
+            if root.on: Icon {
+                width: Theme.dp(16);
+                height: self.width;
+                path: Icons.check;
+                color: Theme.accent-ink;
+            }
+        }
+        label := Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.sp(16);
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => {
+            if (self.has-hover) {
+                root.hovered();
+            }
+        }
+    }
+}
+
+// Polje za tekst (LumoField): zaobljeno, fokus = narandžast okvir.
+export component LumoField inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> password;
+    in-out property <string> text;
+    callback accepted();
+    callback edited(string);
+    out property <bool> focused: input.has-focus;
+    public function take-focus() {
+        input.focus();
+    }
+    public function select-all() {
+        input.select-all();
+    }
+    height: input.preferred-height + Theme.dp(24);
+    border-radius: Theme.dp(10);
+    background: input.has-focus ? Theme.item-focused : Theme.item;
+    border-width: input.has-focus ? Theme.dp(2) : 0;
+    border-color: Theme.accent;
+    if root.text == "": Text {
+        x: Theme.dp(18);
+        width: parent.width - Theme.dp(36);
+        text: root.placeholder;
+        color: Theme.text2;
+        font-size: Theme.sp(17);
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: Theme.dp(18);
+        width: parent.width - Theme.dp(36);
+        text <=> root.text;
+        color: Theme.text;
+        font-size: Theme.sp(17);
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.accent-ink;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: root.password ? InputType.password : InputType.text;
+        accepted => { root.accepted(); }
+        edited => { root.edited(self.text); }
+    }
+}
+
+export component DialogView inherits FocusScope {
+    in property <length> win-h;
+    // telefon: prostor iznad tastature na ekranu (dijalog sa poljem za tekst ostaje vidljiv)
+    in property <length> avail-h: root.height;
+    // polja za tekst sama uzimaju fokus (vidi LumoField ispod); ostalo: fokus na dijalog
+    property <bool> wants-scope: root.visible && !(Dialog.kind >= 4 && Dialog.zone == 0);
+    public function take-focus() {
+        if (root.wants-scope) {
+            root.focus();
+        }
+    }
+    changed wants-scope => { root.take-focus(); }
+    property <int> seq: Dialog.seq;
+    changed seq => { root.take-focus(); }
+    key-pressed(e) => {
+        return Dialog.key(e.text, e.modifiers.shift) ? EventResult.accept : EventResult.reject;
+    }
+
+    // zatamnjena pozadina: klik pored dijaloga ga zatvara
+    Rectangle {
+        background: #00000099;
+        TouchArea {
+            clicked => { Dialog.dismiss(); }
+            scroll-event(e) => { return EventResult.accept; }
+        }
+    }
+    frame := Rectangle {
+        width: min(root.width - Theme.dp(App.phone ? 32 : 80), Theme.dp(560));
+        height: col.preferred-height;
+        x: round((root.width - self.width) / 2 / 1px) * 1px;
+        y: max(Theme.dp(8), round((min(root.height, root.avail-h) - self.height) / 2 / 1px) * 1px);
+        background: #202634;
+        border-radius: Theme.dp(14);
+        border-width: 1px;
+        border-color: #2B3242;
+        // klik/točkić u dijalogu ostaje u dijalogu
+        TouchArea {
+            scroll-event(e) => { return EventResult.accept; }
+        }
+        col := VerticalLayout {
+            padding: Theme.dp(22);
+            padding-bottom: Theme.dp(18);
+            spacing: Theme.dp(12);
+            if Dialog.title != "": Text {
+                text: Dialog.title;
+                color: Theme.text;
+                font-size: Theme.sp(20);
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            if Dialog.message != "": Text {
+                text: Dialog.message;
+                color: Theme.text2;
+                font-size: Theme.sp(15);
+                wrap: word-wrap;
+            }
+            // lista opcija (meni, izbor, kućice)
+            if Dialog.kind == 1 || Dialog.kind == 2: list := Flickable {
+                property <length> limit: root.win-h * (Dialog.kind == 2 ? 0.55 : 0.62);
+                height: min(opts.preferred-height, self.limit);
+                content-height: opts.preferred-height;
+                property <int> idx: Dialog.zone == 0 ? Dialog.index : -1;
+                changed idx => {
+                    if (self.idx >= 0 && opts.preferred-height > self.height) {
+                        // držati izabranu opciju u vidnom polju (približno: jednake visine)
+                        let row-h = opts.preferred-height / max(1, Dialog.options.length);
+                        if (self.idx * row-h < -self.content-y) {
+                            self.scroll-to({ x: 0, y: self.idx * row-h }, ScrollBehavior.instant);
+                        } else if ((self.idx + 1) * row-h > -self.content-y + self.height) {
+                            self.scroll-to({ x: 0, y: (self.idx + 1) * row-h - self.height }, ScrollBehavior.instant);
+                        }
+                    }
+                }
+                opts := VerticalLayout {
+                    for o[i] in Dialog.options: OptionRow {
+                        text: o;
+                        current: Dialog.zone == 0 && Dialog.index == i;
+                        mark: Dialog.kind == 2 ? 2 : (Dialog.radio ? 1 : 0);
+                        on: Dialog.kind == 2 ? (i < Dialog.checked.length && Dialog.checked[i]) : i == Dialog.selected;
+                        clicked => { Dialog.pick(i); }
+                        hovered => { Dialog.hover-option(i); }
+                    }
+                }
+            }
+            if Dialog.kind >= 4: VerticalLayout {
+                spacing: Theme.dp(10);
+                LumoField {
+                    placeholder: Dialog.hint1;
+                    password: Dialog.password1;
+                    text <=> Dialog.text1;
+                    accepted => { Dialog.field-accepted(0); }
+                    property <bool> want: root.visible && Dialog.zone == 0 && Dialog.index == 0;
+                    changed want => {
+                        if (self.want) {
+                            self.take-focus();
+                        }
+                    }
+                    property <int> seq: Dialog.seq;
+                    changed seq => {
+                        if (self.want) {
+                            self.take-focus();
+                            self.select-all();
+                        }
+                    }
+                    init => {
+                        if (self.want) {
+                            self.take-focus();
+                            self.select-all();
+                        }
+                    }
+                }
+                if Dialog.kind == 5: LumoField {
+                    placeholder: Dialog.hint2;
+                    password: true;
+                    text <=> Dialog.text2;
+                    accepted => { Dialog.field-accepted(1); }
+                    property <bool> want: root.visible && Dialog.zone == 0 && Dialog.index == 1;
+                    changed want => {
+                        if (self.want) {
+                            self.take-focus();
+                        }
+                    }
+                }
+            }
+            if Dialog.buttons.length > 0: HorizontalLayout {
+                alignment: end;
+                spacing: Theme.dp(10);
+                for b[i] in Dialog.buttons: TvButton {
+                    text: b;
+                    font-size: Theme.sp(14);
+                    focused: Dialog.zone == 1 && Dialog.button == i;
+                    clicked => { Dialog.press(i); }
+                }
+            }
+        }
+    }
+}

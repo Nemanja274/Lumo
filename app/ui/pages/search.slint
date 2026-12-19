@@ -1,0 +1,90 @@
+// Pretraga (SearchPage.qml): redovi iz svih kataloga koji podržavaju pretragu.
+import { Theme } from "../theme.slint";
+import { BackButton } from "../widgets.slint";
+import { LumoField } from "../dialogs.slint";
+import { RowsView } from "../rows.slint";
+import { Row, Page } from "../structs.slint";
+import { Keys } from "../app.slint";
+
+export global SearchState {
+    in property <[Row]> rows;
+    in property <string> empty-text;
+    // 0 nazad, 1 polje, 2 redovi
+    in property <int> zone: 1;
+    in property <int> row;
+    in property <int> top-seq;
+    in-out property <string> query;
+    // poveća se kad se stranica otvori (fokus na polje)
+    in property <int> seq;
+    callback edited(string);
+    callback accepted();
+    callback back();
+    callback open(int, int);
+    callback menu(int, int);
+    callback scrolled(int, length);
+}
+
+export component SearchPage inherits FocusScope {
+    public function take-focus() {
+        if (SearchState.zone == 1) {
+            field.take-focus();
+        } else {
+            root.focus();
+        }
+    }
+    property <int> zone: SearchState.zone;
+    changed zone => {
+        if (root.visible) {
+            root.take-focus();
+        }
+    }
+    property <int> seq: SearchState.seq;
+    changed seq => {
+        if (root.visible) {
+            root.take-focus();
+        }
+    }
+    key-pressed(e) => {
+        return Keys.key(Page.search, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    top := HorizontalLayout {
+        x: Theme.gutter;
+        y: Theme.dp(24);
+        width: root.width - Theme.gutter * 2;
+        height: field.height;
+        spacing: Theme.dp(12);
+        BackButton {
+            y: (parent.height - self.height) / 2;
+            focused: SearchState.zone == 0;
+            clicked => { SearchState.back(); }
+        }
+        field := LumoField {
+            placeholder: "Pretraži filmove i serije…";
+            text <=> SearchState.query;
+            edited(t) => { SearchState.edited(t); }
+            accepted => { SearchState.accepted(); }
+        }
+    }
+    rows := RowsView {
+        y: top.y + top.height + Theme.dp(8);
+        height: root.height - self.y;
+        rows: SearchState.rows;
+        has-focus: SearchState.zone == 2;
+        focus-row: SearchState.row;
+        top-seq: SearchState.top-seq;
+        open(i, j) => { SearchState.open(i, j); }
+        menu(i, j) => { SearchState.menu(i, j); }
+        scrolled(i, x) => { SearchState.scrolled(i, x); }
+    }
+    if SearchState.empty-text != "": Text {
+        x: (root.width - self.width) / 2;
+        y: rows.y + (rows.height - self.height) / 2;
+        text: SearchState.empty-text;
+        color: Theme.text2;
+        font-size: Theme.sp(17);
+        horizontal-alignment: center;
+    }
+}

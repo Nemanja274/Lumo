@@ -1,0 +1,126 @@
+// Izvori za epizodu (StreamsPage.qml).
+import { Theme } from "../theme.slint";
+import { BackButton } from "../widgets.slint";
+import { StreamsView } from "../lists.slint";
+import { Images } from "../images.slint";
+import { StreamItem, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global StreamsState {
+    in property <string> name;
+    in property <string> label;
+    in property <string> background;
+    // 0 nazad, 1 desno
+    in property <int> zone;
+    in property <int> right-zone: 1;
+    in property <[StreamItem]> streams;
+    in property <string> status;
+    in property <[string]> quality-chips;
+    in property <int> quality-selected;
+    in property <int> chip-focus;
+    in property <int> current: -1;
+    callback back();
+    callback play(int);
+    callback menu(int);
+    callback download(int);
+    callback quality-pick(int);
+}
+
+export component StreamsPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.streams, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    property <image> bg-img: Images.get(StreamsState.background, Images.version);
+    property <string> bg-url: StreamsState.background;
+    property <bool> active-bg: root.visible && !Images.suspended && bg-url != "";
+    property <bool> need-bg: self.active-bg && bg-img.width == 0;
+    changed bg-url => {
+        if (self.active-bg) {
+            Images.want(self.bg-url, root.width, root.height);
+        }
+    }
+    changed active-bg => {
+        if (self.active-bg) {
+            Images.want(self.bg-url, root.width, root.height);
+        }
+    }
+    changed need-bg => {
+        if (self.need-bg) {
+            Images.want(self.bg-url, root.width, root.height);
+        }
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.bg-img;
+        image-fit: cover;
+        opacity: root.bg-img.width > 0 ? 0.4 : 0;
+    }
+    Rectangle {
+        background: @linear-gradient(90deg, #0B0E14FA 0%, #0B0E14C7 50%, #0B0E1466 100%);
+    }
+    property <length> mx: App.phone ? Theme.dp(16) : Theme.dp(48);
+    property <length> my: App.phone ? Theme.dp(16) : Theme.dp(40);
+    property <length> inner-w: root.width - root.mx * 2;
+    left := VerticalLayout {
+        x: root.mx;
+        y: root.my;
+        width: App.phone ? root.inner-w : (root.inner-w - Theme.dp(36)) * 0.36;
+        height: self.preferred-height;
+        alignment: start;
+        BackButton {
+            focused: StreamsState.zone == 0;
+            clicked => { StreamsState.back(); }
+        }
+        Text {
+            text: StreamsState.name;
+            color: Theme.text;
+            font-size: Theme.sp(App.phone ? 22 : 28);
+            wrap: word-wrap;
+            overflow: elide;
+            property <length> limit: Theme.sp(28) * 1.3 * 3;
+            height: min(self.preferred-height, self.limit) + Theme.dp(14);
+            vertical-alignment: bottom;
+        }
+        if StreamsState.label != "": Text {
+            text: StreamsState.label;
+            color: Theme.accent;
+            font-size: Theme.sp(16);
+            wrap: word-wrap;
+            height: self.preferred-height + Theme.dp(10);
+            vertical-alignment: bottom;
+        }
+    }
+    right := Rectangle {
+        x: App.phone ? root.mx : left.x + left.width + Theme.dp(36);
+        y: App.phone ? left.y + left.height + Theme.dp(12) : root.my;
+        width: App.phone ? root.inner-w : (root.inner-w - Theme.dp(36)) * 0.64;
+        height: root.height - self.y - Theme.dp(24);
+        title := Text {
+            x: 0;
+            y: 0;
+            text: "Izvori";
+            color: Theme.text;
+            font-size: Theme.sp(18);
+            font-weight: 700;
+        }
+        StreamsView {
+            y: title.preferred-height + Theme.dp(8);
+            height: parent.height - self.y;
+            items: StreamsState.streams;
+            status: StreamsState.status;
+            chips: StreamsState.quality-chips;
+            chip-selected: StreamsState.quality-selected;
+            zone: StreamsState.zone == 1 ? StreamsState.right-zone : -1;
+            chip-focus: StreamsState.chip-focus;
+            current: StreamsState.current;
+            play(i) => { StreamsState.play(i); }
+            menu(i) => { StreamsState.menu(i); }
+            download(i) => { StreamsState.download(i); }
+            pick-chip(i) => { StreamsState.quality-pick(i); }
+        }
+    }
+}

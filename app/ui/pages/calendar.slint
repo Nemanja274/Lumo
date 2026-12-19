@@ -1,0 +1,361 @@
+// Kalendar (CalendarPage.qml): kada izlaze epizode serija sa Moje liste. Levo mesec (dan sa
+// epizodama ima poster serije), desno spisak epizoda u mesecu po danima.
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { BackButton, TvButton } from "../widgets.slint";
+import { Images } from "../images.slint";
+import { CalCell, CalEp, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global CalendarState {
+    in property <string> title;
+    in property <[string]> weekdays;
+    in property <[CalCell]> cells;
+    in property <[CalEp]> episodes;
+    in property <int> sel-day;
+    in property <bool> refreshing;
+    in property <string> empty-text;
+    // 0 nazad, 1 prethodni, 2 sledeći, 3 danas, 4 osveži, 5 mesec, 6 spisak
+    in property <int> zone: 5;
+    in property <int> current: -1;
+    // poveća se kad spisak treba da pokaže trenutnu epizodu na vrhu (list-top: njen položaj u dp)
+    in property <int> list-seq;
+    in property <float> list-top;
+    callback back();
+    callback prev();
+    callback next();
+    callback today();
+    callback refresh();
+    callback pick-day(int);
+    callback open-day(int);
+    callback open-episode(int);
+}
+
+component Thumb inherits Rectangle {
+    in property <string> url;
+    property <image> img: Images.get(root.url, Images.version);
+    property <bool> need-img: !Images.suspended && root.url != "" && img.width == 0;
+    clip: true;
+    border-radius: Theme.dp(3);
+    changed url => {
+        if (self.need-img) {
+            Images.want(root.url, root.width, root.height);
+        }
+    }
+    changed need-img => {
+        if (self.need-img) {
+            Images.want(root.url, root.width, root.height);
+        }
+    }
+    init => {
+        if (self.need-img) {
+            Images.want(root.url, root.width, root.height);
+        }
+    }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.img;
+        image-fit: cover;
+    }
+}
+
+export component CalendarPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.calendar, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    // telefon: mesec sa strelicama u drugom redu (inače ne staje)
+    head := VerticalLayout {
+        x: Theme.gutter;
+        y: Theme.dp(24);
+        width: root.width - Theme.gutter * 2;
+        height: self.preferred-height;
+        spacing: Theme.dp(10);
+        HorizontalLayout {
+            spacing: Theme.dp(12);
+            // telefon: "Danas" i "Osveži" desno
+            alignment: App.phone ? LayoutAlignment.stretch : LayoutAlignment.start;
+            BackButton {
+                y: (parent.height - self.height) / 2;
+                focused: CalendarState.zone == 0;
+                clicked => { CalendarState.back(); }
+            }
+            Text {
+                horizontal-stretch: 0;
+                vertical-alignment: center;
+                text: "Kalendar";
+                color: Theme.text;
+                font-size: Theme.sp(App.phone ? 22 : 26);
+            }
+            if !App.phone: Rectangle {
+                width: Theme.dp(16);
+            }
+            if !App.phone: BackButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.chevron-left;
+                focused: CalendarState.zone == 1;
+                clicked => { CalendarState.prev(); }
+            }
+            if !App.phone: Text {
+                width: Theme.dp(190);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: CalendarState.title;
+                color: Theme.text;
+                font-size: Theme.sp(20);
+                font-weight: 700;
+            }
+            if !App.phone: BackButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.chevron-right;
+                focused: CalendarState.zone == 2;
+                clicked => { CalendarState.next(); }
+            }
+            if App.phone: Rectangle {
+                horizontal-stretch: 1;
+            }
+            TvButton {
+                height: self.preferred-height;
+                y: (parent.height - self.height) / 2;
+                text: "Danas";
+                focused: CalendarState.zone == 3;
+                clicked => { CalendarState.today(); }
+            }
+            TvButton {
+                height: self.preferred-height;
+                y: (parent.height - self.height) / 2;
+                text: App.phone ? "" : "Osveži";
+                icon: Icons.replay;
+                focused: CalendarState.zone == 4;
+                clicked => { CalendarState.refresh(); }
+            }
+            if CalendarState.refreshing && !App.phone: Text {
+                vertical-alignment: center;
+                text: "Učitavanje epizoda…";
+                color: Theme.text2;
+                font-size: Theme.sp(14);
+            }
+        }
+        if App.phone: HorizontalLayout {
+            spacing: Theme.dp(12);
+            BackButton {
+                icon: Icons.chevron-left;
+                focused: CalendarState.zone == 1;
+                clicked => { CalendarState.prev(); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                text: CalendarState.title;
+                color: Theme.text;
+                font-size: Theme.sp(20);
+                font-weight: 700;
+            }
+            BackButton {
+                icon: Icons.chevron-right;
+                focused: CalendarState.zone == 2;
+                clicked => { CalendarState.next(); }
+            }
+        }
+    }
+
+    property <length> body-y: head.y + head.height + Theme.dp(18);
+    property <length> body-h: root.height - root.body-y - Theme.dp(24);
+    property <length> body-w: root.width - Theme.gutter * 2;
+    // telefon uspravno: mesec gore, spisak ispod
+    property <length> grid-w: App.phone ? root.body-w : round(root.body-w * 0.55 / 1px) * 1px;
+    property <length> wd-h: Theme.dp(26);
+    property <length> cell-w: root.grid-w / 7;
+    property <length> grid-h-avail: App.phone ? root.body-h * 0.5 : root.body-h;
+    property <length> cell-h: min(root.cell-w, (root.grid-h-avail - root.wd-h) / 6);
+    property <bool> grid-focus: CalendarState.zone == 5;
+
+    // --- mesec -----------------------------------------------------------------------------------
+    month := Rectangle {
+        x: Theme.gutter;
+        y: root.body-y;
+        width: root.grid-w;
+        height: root.wd-h + root.cell-h * 6;
+        for w[i] in CalendarState.weekdays: Text {
+            x: i * root.cell-w;
+            y: 0;
+            width: root.cell-w;
+            height: root.wd-h;
+            text: w;
+            horizontal-alignment: center;
+            color: i >= 5 ? Theme.accent : Theme.text2;
+            font-size: Theme.sp(13);
+        }
+        for c[i] in CalendarState.cells: cell := Rectangle {
+            x: mod(i, 7) * root.cell-w;
+            y: root.wd-h + floor(i / 7) * root.cell-h;
+            width: root.cell-w;
+            height: root.cell-h;
+            property <bool> sel: c.day > 0 && c.day == CalendarState.sel-day;
+            if c.day > 0: Rectangle {
+                x: Theme.dp(3);
+                y: Theme.dp(3);
+                width: parent.width - Theme.dp(6);
+                height: parent.height - Theme.dp(6);
+                border-radius: Theme.dp(8);
+                background: cell.sel ? (root.grid-focus ? Theme.accent : Theme.chip-selected) : Theme.item;
+                border-width: c.today ? Theme.dp(2) : 0;
+                border-color: Theme.accent;
+                clip: true;
+                property <length> ph: round(root.cell-h * 0.6 / 1px) * 1px;
+                property <length> pw: round(self.ph * 0.67 / 1px) * 1px;
+                if c.poster2 != "": Thumb {
+                    url: c.poster2;
+                    width: parent.pw;
+                    height: parent.ph;
+                    x: parent.width - Theme.dp(4) - parent.pw * 2 + Theme.dp(10);
+                    y: parent.height - self.height - Theme.dp(4);
+                    opacity: cell.sel && root.grid-focus ? 1 : 0.9;
+                }
+                if c.poster1 != "": Thumb {
+                    url: c.poster1;
+                    width: parent.pw;
+                    height: parent.ph;
+                    x: parent.width - self.width - Theme.dp(4);
+                    y: parent.height - self.height - Theme.dp(4);
+                    opacity: cell.sel && root.grid-focus ? 1 : 0.9;
+                }
+                Text {
+                    x: Theme.dp(7);
+                    y: Theme.dp(4);
+                    text: c.day;
+                    color: cell.sel && root.grid-focus ? Theme.accent-ink : (c.today ? Theme.accent : Theme.text);
+                    font-size: Theme.sp(15);
+                    font-weight: c.today || c.count > 0 ? 700 : 400;
+                }
+                if c.count > 1: Rectangle {
+                    x: Theme.dp(5);
+                    y: parent.height - self.height - Theme.dp(5);
+                    width: cnt.preferred-width + Theme.dp(10);
+                    height: cnt.preferred-height + Theme.dp(2);
+                    border-radius: self.height / 2;
+                    background: #000000cc;
+                    cnt := Text {
+                        text: c.count;
+                        color: Theme.accent;
+                        font-size: Theme.sp(11);
+                        font-weight: 700;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { CalendarState.pick-day(c.day); }
+                    double-clicked => { CalendarState.open-day(c.day); }
+                }
+            }
+        }
+    }
+
+    // --- epizode u mesecu ---------------------------------------------------------------------------
+    property <length> list-x: App.phone ? Theme.gutter : month.x + month.width + Theme.dp(28);
+    property <length> list-y: App.phone ? month.y + month.height + Theme.dp(12) : root.body-y;
+    list := Flickable {
+        x: root.list-x;
+        y: root.list-y;
+        width: root.width - Theme.gutter - self.x;
+        height: root.height - self.y - Theme.dp(24);
+        content-height: col.preferred-height + Theme.dp(24);
+        property <int> seq: CalendarState.list-seq;
+        // posle nove liste redovi još nisu raspoređeni: pomeranje tek posle sledećeg crtanja
+        changed seq => {
+            root.scroll-pending = true;
+        }
+        col := VerticalLayout {
+            spacing: Theme.dp(6);
+            for e[i] in CalendarState.episodes: VerticalLayout {
+                spacing: Theme.dp(6);
+                property <bool> is-cur: CalendarState.zone == 6 && i == CalendarState.current;
+                changed is-cur => {
+                    if (self.is-cur) {
+                        if (self.y < -list.content-y) {
+                            list.scroll-to({ x: 0, y: self.y }, ScrollBehavior.instant);
+                        } else if (self.y + self.height > -list.content-y + list.height) {
+                            list.scroll-to({ x: 0, y: self.y + self.height - list.height }, ScrollBehavior.instant);
+                        }
+                    }
+                }
+                if e.show-date: Text {
+                    height: Theme.dp(34);
+                    vertical-alignment: bottom;
+                    text: e.date-label;
+                    color: Theme.text2;
+                    font-size: Theme.sp(14);
+                    font-weight: 700;
+                }
+                card := Rectangle {
+                    property <bool> lit: parent.is-cur || ta.has-hover;
+                    width: list.width - Theme.dp(12);
+                    height: Theme.dp(74);
+                    border-radius: Theme.dp(10);
+                    background: self.lit ? Theme.accent : (e.day == CalendarState.sel-day ? Theme.item-focused : Theme.item);
+                    th := Thumb {
+                        x: Theme.dp(8);
+                        y: Theme.dp(6);
+                        height: parent.height - Theme.dp(12);
+                        width: round(self.height * 0.67 / 1px) * 1px;
+                        url: e.poster;
+                    }
+                    VerticalLayout {
+                        x: th.x + th.width + Theme.dp(12);
+                        width: parent.width - self.x - mark.preferred-width - Theme.dp(22);
+                        alignment: center;
+                        spacing: Theme.dp(3);
+                        Text {
+                            text: e.name;
+                            color: card.lit ? Theme.accent-ink : Theme.text;
+                            font-size: Theme.sp(16);
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: e.line;
+                            color: card.lit ? Theme.accent-ink : Theme.text2;
+                            font-size: Theme.sp(13);
+                            overflow: elide;
+                        }
+                    }
+                    mark := Text {
+                        x: parent.width - self.preferred-width - Theme.dp(14);
+                        text: e.mark;
+                        color: parent.lit ? Theme.accent-ink : (e.watched ? Theme.mark : Theme.accent);
+                        font-size: Theme.sp(e.watched ? 18 : 12);
+                        font-weight: 700;
+                    }
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { CalendarState.open-episode(i); }
+                    }
+                }
+            }
+        }
+    }
+    property <bool> scroll-pending;
+    Timer {
+        interval: 20ms;
+        running: root.scroll-pending;
+        triggered => {
+            root.scroll-pending = false;
+            // trenutna epizoda (prva izabranog dana) sa datumom na vrh spiska
+            list.scroll-to({ x: 0, y: Theme.dp(CalendarState.list-top) }, ScrollBehavior.instant);
+        }
+    }
+    if CalendarState.episodes.length == 0: Text {
+        x: root.list-x;
+        y: root.list-y + Theme.dp(40);
+        width: root.width - Theme.gutter - self.x;
+        text: CalendarState.empty-text;
+        color: Theme.text2;
+        font-size: Theme.sp(16);
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+}

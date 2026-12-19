@@ -1,0 +1,227 @@
+// Preuzimanja (DownloadsPage.qml): prvo ono što se preuzima, pa preuzete serije i filmovi.
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Icon, BackButton, TvButton, ListCard } from "../widgets.slint";
+import { Images } from "../images.slint";
+import { DlRow, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global DownloadsState {
+    in property <[DlRow]> rows;
+    in property <string> info;
+    // 0 nazad, 1 otvori folder, 2 lista
+    in property <int> zone;
+    in property <int> current: -1;
+    callback back();
+    callback open-folder();
+    callback primary(int);
+    callback menu(int);
+    callback delete(int);
+}
+
+component DlCard inherits ListCard {
+    in property <DlRow> item;
+    callback primary();
+    callback delete();
+    height: Theme.dp(84);
+    property <image> img: Images.get(root.item.poster, Images.version);
+    property <string> poster-url: root.item.poster;
+    property <bool> need-img: !Images.suspended && self.poster-url != "" && img.width == 0;
+    changed poster-url => {
+        if (self.need-img) {
+            Images.want(self.poster-url, Theme.dp(46), Theme.dp(68));
+        }
+    }
+    changed need-img => {
+        if (self.need-img) {
+            Images.want(self.poster-url, Theme.dp(46), Theme.dp(68));
+        }
+    }
+    init => {
+        if (self.need-img) {
+            Images.want(self.poster-url, Theme.dp(46), Theme.dp(68));
+        }
+    }
+    thumb := Rectangle {
+        x: Theme.dp(10);
+        y: Theme.dp(8);
+        height: root.height - Theme.dp(16);
+        width: round(self.height * 0.67 / 1px) * 1px;
+        border-radius: Theme.dp(4);
+        clip: true;
+        background: Theme.surface;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.img;
+            image-fit: cover;
+        }
+    }
+    VerticalLayout {
+        x: thumb.x + thumb.width + Theme.dp(14);
+        width: root.width - self.x - actions.width - Theme.dp(22);
+        alignment: center;
+        spacing: Theme.dp(4);
+        Text {
+            text: root.item.line;
+            color: Theme.text;
+            font-size: Theme.sp(16);
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.status;
+            color: root.item.state == "failed" ? #FF7B7B : (root.item.state == "done" ? Theme.text2 : Theme.accent);
+            font-size: Theme.sp(13);
+            overflow: elide;
+        }
+        if root.item.state != "done" && root.item.progress >= 0: Rectangle {
+            height: Theme.dp(4);
+            border-radius: self.height / 2;
+            background: Theme.item;
+            Rectangle {
+                x: 0;
+                width: parent.width * max(0, min(1, root.item.progress));
+                border-radius: self.height / 2;
+                background: root.item.state == "running" ? Theme.accent : Theme.text2;
+            }
+        }
+    }
+    // dugmad za miš (pauza/nastavak, brisanje)
+    actions := HorizontalLayout {
+        x: root.width - self.width - Theme.dp(12);
+        width: self.preferred-width;
+        y: (root.height - Theme.dp(36)) / 2;
+        height: Theme.dp(36);
+        spacing: Theme.dp(8);
+        opacity: root.hovered || p-ta.has-hover || d-ta.has-hover || root.current ? 1 : 0;
+        Rectangle {
+            width: Theme.dp(36);
+            border-radius: self.width / 2;
+            background: p-ta.has-hover ? Theme.accent : Theme.item;
+            Icon {
+                width: Theme.dp(20);
+                height: self.width;
+                path: root.item.state == "done" ? Icons.play : (root.item.state == "running" || root.item.state == "queued" ? Icons.pause : Icons.replay);
+                color: p-ta.has-hover ? Theme.accent-ink : Theme.text;
+            }
+            p-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.primary(); }
+            }
+        }
+        Rectangle {
+            width: Theme.dp(36);
+            border-radius: self.width / 2;
+            background: d-ta.has-hover ? Theme.accent : Theme.item;
+            Icon {
+                width: Theme.dp(20);
+                height: self.width;
+                path: Icons.delete;
+                color: d-ta.has-hover ? Theme.accent-ink : Theme.text;
+            }
+            d-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.delete(); }
+            }
+        }
+    }
+}
+
+export component DownloadsPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.downloads, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    head := VerticalLayout {
+        x: Theme.gutter;
+        y: Theme.dp(24);
+        width: root.width - Theme.gutter * 2;
+        height: self.preferred-height;
+        spacing: Theme.dp(8);
+        HorizontalLayout {
+            spacing: Theme.dp(14);
+            BackButton {
+                y: (parent.height - self.height) / 2;
+                focused: DownloadsState.zone == 0;
+                clicked => { DownloadsState.back(); }
+            }
+            Text {
+                vertical-alignment: center;
+                text: "Preuzimanja";
+                color: Theme.text;
+                font-size: Theme.sp(App.phone ? 22 : 26);
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if !App.android: TvButton {
+                height: self.preferred-height;
+                y: (parent.height - self.height) / 2;
+                text: "Otvori folder";
+                icon: Icons.folder;
+                focused: DownloadsState.zone == 1;
+                clicked => { DownloadsState.open-folder(); }
+            }
+        }
+        Text {
+            text: DownloadsState.info;
+            color: Theme.text2;
+            font-size: Theme.sp(13);
+            overflow: elide;
+        }
+    }
+    list := Flickable {
+        x: Theme.gutter;
+        y: head.y + head.height + Theme.dp(12);
+        width: root.width - Theme.gutter * 2;
+        height: root.height - self.y;
+        content-height: col.preferred-height + Theme.dp(32);
+        col := VerticalLayout {
+            spacing: Theme.dp(8);
+            padding-left: Theme.dp(8);
+            padding-right: Theme.dp(8);
+            for r[i] in DownloadsState.rows: VerticalLayout {
+                spacing: Theme.dp(8);
+                property <bool> is-cur: DownloadsState.zone == 2 && i == DownloadsState.current;
+                changed is-cur => {
+                    if (self.is-cur) {
+                        if (self.y < -list.content-y) {
+                            list.scroll-to({ x: 0, y: self.y }, ScrollBehavior.instant);
+                        } else if (self.y + self.height > -list.content-y + list.height) {
+                            list.scroll-to({ x: 0, y: self.y + self.height - list.height + Theme.dp(8) }, ScrollBehavior.instant);
+                        }
+                    }
+                }
+                if r.show-group: Text {
+                    height: Theme.dp(38);
+                    vertical-alignment: bottom;
+                    text: r.group;
+                    color: r.group == "U toku" ? Theme.accent : Theme.text;
+                    font-size: Theme.sp(17);
+                    font-weight: 700;
+                }
+                DlCard {
+                    item: r;
+                    current: parent.is-cur;
+                    clicked => { DownloadsState.primary(i); }
+                    primary => { DownloadsState.primary(i); }
+                    menu => { DownloadsState.menu(i); }
+                    delete => { DownloadsState.delete(i); }
+                }
+            }
+        }
+    }
+    if DownloadsState.rows.length == 0: Text {
+        x: list.x + Theme.dp(20);
+        width: list.width - Theme.dp(40);
+        y: list.y + (list.height - self.height) / 2;
+        text: "Još nema preuzetih videa.\nU listi izvora izaberi „Preuzmi“ (strelica na izvoru ili desni klik → Preuzmi).\nPreuzeto se pušta i bez interneta.";
+        color: Theme.text2;
+        font-size: Theme.sp(16);
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}

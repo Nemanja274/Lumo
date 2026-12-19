@@ -1,0 +1,187 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Icon } from "widgets.slint";
+import { Images } from "images.slint";
+import { Poster } from "structs.slint";
+
+// Poster: slika, ✓ za odgledano, oznaka poslednje epizode, napredak filma; X za brzo uklanjanje.
+export component PosterCard inherits Rectangle {
+    in property <Poster> meta;
+    in property <bool> focused;
+    in property <bool> removable;
+    // da li je kartica (skoro) na ekranu: tek tada se traži slika
+    in property <bool> near: true;
+    callback open();
+    callback menu();
+    callback remove();
+    callback hovered();
+    out property <length> card-w: meta.shape == "landscape" ? round(Theme.poster-h * 1.19 / 1px) * 1px : meta.shape == "square" ? round(Theme.poster-h * 0.85 / 1px) * 1px : Theme.poster-w;
+    out property <length> card-h: meta.shape == "landscape" ? round(Theme.poster-h * 0.67 / 1px) * 1px : meta.shape == "square" ? round(Theme.poster-h * 0.85 / 1px) * 1px : Theme.poster-h;
+    out property <bool> lit: focused || ta.has-hover || x-ta.has-hover;
+    property <image> img: Images.get(meta.poster, Images.version);
+    property <bool> has-img: img.width > 0;
+    property <string> poster-url: meta.poster;
+    property <bool> need-img: near && !Images.suspended && !has-img && poster-url != "";
+    width: card-w;
+    height: card-h + Theme.dp(6) + name-text.preferred-height;
+    z: lit ? 2 : 0;
+
+    changed poster-url => {
+        if (self.need-img) {
+            Images.want(self.poster-url, card-w, card-h);
+        }
+    }
+    changed need-img => {
+        if (self.need-img) {
+            Images.want(self.poster-url, card-w, card-h);
+        }
+    }
+    init => {
+        if (self.need-img) {
+            Images.want(self.poster-url, card-w, card-h);
+        }
+    }
+
+    card := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.card-w;
+        height: root.card-h;
+        transform-scale: root.lit && !Theme.ultra ? 1.1 : 1.0;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate transform-scale { duration: Theme.anim; easing: ease-out; }
+        border-radius: Theme.dp(8);
+        background: Theme.surface;
+        clip: true;
+        if !root.has-img: Text {
+            x: Theme.dp(8);
+            y: Theme.dp(8);
+            width: parent.width - Theme.dp(16);
+            height: parent.height - Theme.dp(16);
+            text: root.meta.name;
+            color: Theme.text2;
+            font-size: Theme.sp(13);
+            wrap: word-wrap;
+            overflow: elide;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.img;
+            image-fit: cover;
+            opacity: root.has-img ? 1 : 0;
+            animate opacity { duration: Theme.ultra ? 0ms : 180ms; }
+        }
+        // oznaka poslednje gledane epizode (npr. S2E5)
+        if root.meta.badge != "": Rectangle {
+            x: parent.width - self.width - Theme.dp(6);
+            y: Theme.dp(6);
+            border-radius: self.height / 2;
+            background: Theme.hint-bg;
+            width: badge-text.preferred-width + Theme.dp(14);
+            height: badge-text.preferred-height + Theme.dp(4);
+            badge-text := Text {
+                text: root.meta.badge;
+                color: Theme.accent;
+                font-size: Theme.sp(11);
+                font-weight: 700;
+            }
+        }
+        // ✓ u uglu: odgledano do kraja
+        if root.meta.done: Rectangle {
+            x: parent.width - self.width - Theme.dp(6);
+            y: Theme.dp(6);
+            width: Theme.dp(26);
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+            border-width: Theme.dp(2);
+            border-color: #0b0e14cc;
+            Icon {
+                width: Theme.dp(18);
+                height: self.width;
+                path: Icons.check;
+                color: Theme.accent-ink;
+            }
+        }
+        if root.meta.fraction >= 0: Rectangle {
+            x: 0;
+            y: parent.height - self.height;
+            height: Theme.dp(4);
+            width: parent.width * max(0, root.meta.fraction);
+            background: Theme.accent;
+        }
+        Rectangle {
+            border-radius: Theme.dp(8);
+            border-width: root.lit ? Theme.dp(3) : 0;
+            border-color: Theme.accent;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            property <bool> long-fired;
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hovered();
+                }
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.long-fired = false;
+                    if (e.button == PointerEventButton.right) {
+                        root.menu();
+                    }
+                }
+            }
+            clicked => {
+                if (!self.long-fired) {
+                    root.open();
+                }
+            }
+            Timer {
+                interval: 600ms;
+                running: ta.pressed && !ta.long-fired;
+                triggered => {
+                    ta.long-fired = true;
+                    root.menu();
+                }
+            }
+        }
+    }
+    name-text := Text {
+        x: 0;
+        y: root.card-h + Theme.dp(6);
+        width: root.card-w;
+        text: root.meta.name;
+        color: Theme.text2;
+        font-size: Theme.sp(12);
+        overflow: elide;
+    }
+    // X: brzo uklanjanje iz reda (samo mišem)
+    if root.removable && (ta.has-hover || x-ta.has-hover): Rectangle {
+        x: card.width / 2 - card.width * card.transform-scale / 2 + Theme.dp(6) * card.transform-scale;
+        y: card.height / 2 - card.height * card.transform-scale / 2 + Theme.dp(6) * card.transform-scale;
+        width: Theme.dp(28) * card.transform-scale;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: x-ta.has-hover ? Theme.accent : #0b0e14d9;
+        border-width: 1px;
+        border-color: #ffffff40;
+        Icon {
+            width: Theme.dp(18) * card.transform-scale;
+            height: self.width;
+            path: Icons.close;
+            color: x-ta.has-hover ? Theme.accent-ink : Theme.text;
+        }
+    }
+    x-ta := TouchArea {
+        x: card.width / 2 - card.width * card.transform-scale / 2 + Theme.dp(6) * card.transform-scale;
+        y: card.height / 2 - card.height * card.transform-scale / 2 + Theme.dp(6) * card.transform-scale;
+        width: Theme.dp(28) * card.transform-scale;
+        height: self.width;
+        enabled: root.removable && (ta.has-hover || self.has-hover);
+        mouse-cursor: pointer;
+        clicked => { root.remove(); }
+    }
+}

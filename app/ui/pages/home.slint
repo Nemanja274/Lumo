@@ -1,0 +1,103 @@
+// Početni ekran (HomePage.qml): LUMO + navigacija, redovi kataloga, Nastavi gledanje, Moja lista.
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { NavButton, Spinner } from "../widgets.slint";
+import { RowsView } from "../rows.slint";
+import { Row, Page } from "../structs.slint";
+import { Keys } from "../app.slint";
+
+export global HomeState {
+    in property <[Row]> rows;
+    in property <bool> busy;
+    in property <string> empty-text;
+    // 0 navigacija, 1 redovi
+    in property <int> zone: 1;
+    in property <int> nav;
+    in property <int> row;
+    in property <int> top-seq;
+    callback nav-click(int);
+    callback open(int, int);
+    callback menu(int, int);
+    callback remove(int, int);
+    callback scrolled(int, length);
+}
+
+export component HomePage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.home, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    nav := HorizontalLayout {
+        x: Theme.gutter;
+        y: Theme.dp(20);
+        width: root.width - Theme.gutter * 2;
+        height: Theme.dp(48);
+        spacing: Theme.dp(10);
+        Text {
+            text: "LUMO";
+            color: Theme.accent;
+            font-size: Theme.sp(24);
+            font-weight: 700;
+            letter-spacing: Theme.sp(24) * 0.08;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        // samo ikonice; natpis se vidi na dugmetu ispod miša ili u fokusu
+        NavButton {
+            y: (parent.height - self.height) / 2;
+            text: "Pretraga";
+            icon: Icons.search;
+            focused: HomeState.zone == 0 && HomeState.nav == 0;
+            clicked => { HomeState.nav-click(0); }
+        }
+        NavButton {
+            y: (parent.height - self.height) / 2;
+            text: "Istraži";
+            icon: Icons.explore;
+            focused: HomeState.zone == 0 && HomeState.nav == 1;
+            clicked => { HomeState.nav-click(1); }
+        }
+        NavButton {
+            y: (parent.height - self.height) / 2;
+            text: "Biblioteka";
+            icon: Icons.library;
+            focused: HomeState.zone == 0 && HomeState.nav == 2;
+            clicked => { HomeState.nav-click(2); }
+        }
+        NavButton {
+            y: (parent.height - self.height) / 2;
+            text: "Podešavanja";
+            icon: Icons.tune;
+            focused: HomeState.zone == 0 && HomeState.nav == 3;
+            clicked => { HomeState.nav-click(3); }
+        }
+    }
+    RowsView {
+        y: nav.y + nav.height + Theme.dp(4);
+        height: root.height - self.y;
+        rows: HomeState.rows;
+        has-focus: HomeState.zone == 1;
+        focus-row: HomeState.row;
+        top-seq: HomeState.top-seq;
+        open(i, j) => { HomeState.open(i, j); }
+        menu(i, j) => { HomeState.menu(i, j); }
+        remove(i, j) => { HomeState.remove(i, j); }
+        scrolled(i, x) => { HomeState.scrolled(i, x); }
+    }
+    if HomeState.busy: Spinner {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+    }
+    if !HomeState.busy && HomeState.empty-text != "": Text {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        text: HomeState.empty-text;
+        color: Theme.text2;
+        font-size: Theme.sp(17);
+        horizontal-alignment: center;
+    }
+}

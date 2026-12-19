@@ -1,0 +1,109 @@
+// Istraži (DiscoverPage.qml): tip -> katalog -> žanr ili godina; rezultati u mreži postera.
+import { Theme } from "../theme.slint";
+import { BackButton, Spinner } from "../widgets.slint";
+import { ChipBar } from "../lists.slint";
+import { PosterGrid } from "../grid.slint";
+import { Poster, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global DiscoverState {
+    in property <[string]> types;
+    in property <int> type-selected;
+    in property <[string]> catalogs;
+    in property <int> catalog-selected;
+    in property <[string]> genres;
+    in property <int> genre-selected: -1;
+    in property <[Poster]> items;
+    in property <bool> loading;
+    in property <string> message;
+    // 0 nazad, 1 tipovi, 2 katalozi, 3 žanrovi, 4 mreža
+    in property <int> zone;
+    in property <int> chip-focus;
+    in property <int> current;
+    in property <int> top-seq;
+    callback back();
+    callback pick-type(int);
+    callback pick-catalog(int);
+    callback pick-genre(int);
+    callback open(int);
+    callback menu(int);
+    callback scrolled(length, length);
+}
+
+export component DiscoverPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.discover, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    head := VerticalLayout {
+        x: Theme.gutter;
+        y: Theme.dp(24);
+        width: root.width - Theme.gutter * 2;
+        height: self.preferred-height;
+        spacing: Theme.dp(12);
+        HorizontalLayout {
+            spacing: Theme.dp(14);
+            BackButton {
+                y: (parent.height - self.height) / 2;
+                focused: DiscoverState.zone == 0;
+                clicked => { DiscoverState.back(); }
+            }
+            Text {
+                vertical-alignment: center;
+                text: "Istraži";
+                color: Theme.text;
+                font-size: Theme.sp(App.phone ? 22 : 26);
+            }
+            Rectangle {
+                width: Theme.dp(6);
+            }
+            ChipBar {
+                horizontal-stretch: 1;
+                y: (parent.height - self.height) / 2;
+                chips: DiscoverState.types;
+                selected: DiscoverState.type-selected;
+                focus-index: DiscoverState.zone == 1 ? DiscoverState.chip-focus : -1;
+                picked(i) => { DiscoverState.pick-type(i); }
+            }
+        }
+        if DiscoverState.catalogs.length > 0: ChipBar {
+            chips: DiscoverState.catalogs;
+            selected: DiscoverState.catalog-selected;
+            focus-index: DiscoverState.zone == 2 ? DiscoverState.chip-focus : -1;
+            picked(i) => { DiscoverState.pick-catalog(i); }
+        }
+        if DiscoverState.genres.length > 0: ChipBar {
+            chips: DiscoverState.genres;
+            selected: DiscoverState.genre-selected;
+            focus-index: DiscoverState.zone == 3 ? DiscoverState.chip-focus : -1;
+            picked(i) => { DiscoverState.pick-genre(i); }
+        }
+    }
+    grid := PosterGrid {
+        y: head.y + head.height + Theme.dp(10);
+        height: root.height - self.y;
+        items: DiscoverState.items;
+        active: DiscoverState.zone == 4;
+        current: DiscoverState.current;
+        top-seq: DiscoverState.top-seq;
+        open(i) => { DiscoverState.open(i); }
+        menu(i) => { DiscoverState.menu(i); }
+        scrolled(y, max) => { DiscoverState.scrolled(y, max); }
+    }
+    if DiscoverState.loading && DiscoverState.items.length == 0: Spinner {
+        x: (root.width - self.width) / 2;
+        y: grid.y + (grid.height - self.height) / 2;
+    }
+    if !DiscoverState.loading && DiscoverState.items.length == 0 && DiscoverState.message != "": Text {
+        x: Theme.gutter + Theme.dp(20);
+        width: root.width - Theme.gutter * 2 - Theme.dp(40);
+        y: grid.y + (grid.height - self.height) / 2;
+        text: DiscoverState.message;
+        color: Theme.text2;
+        font-size: Theme.sp(16);
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}

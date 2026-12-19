@@ -1,0 +1,51 @@
+[package]
+name = "lumo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lumo — Stremio addon klijent (Windows, Linux, Android)"
+
+[[bin]]
+name = "lumo"
+path = "src/main.rs"
+
+[lib]
+name = "lumo_app"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+lumo-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+indexmap.workspace = true
+chrono.workspace = true
+libloading = "0.9"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+glow = "0.18"
+fast_image_resize = "5"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "unstable-winit-030"] }
+# LUMO_DEBUG=1: dnevnik torrent engine-a (librqbit) na stderr, za prijavu grešaka
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Android: Slint crta preko Skia (OpenGL ES) — deo android backend-a, femtovg nije potreban
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06"] }
+jni = "0.21"
+ndk-context = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Threading"] }
+
+[build-dependencies]
+slint-build = "1.19"
+embed-resource = "3"

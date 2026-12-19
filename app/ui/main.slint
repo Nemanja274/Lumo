@@ -1,0 +1,180 @@
+// Glavni prozor: sve stranice su stalno tu (vidljiva je samo App.top), dijalozi i poruke iznad.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Toast, UpdateBanner } from "widgets.slint";
+import { Images } from "images.slint";
+import { Page, Poster, Row, Span, SubLine, StreamItem, Episode, SettingRow, AddonRow, DlRow, CalCell, CalEp } from "structs.slint";
+import { App, Keys } from "app.slint";
+import { Dialog, DialogView } from "dialogs.slint";
+import { HomePage, HomeState } from "pages/home.slint";
+import { SearchPage, SearchState } from "pages/search.slint";
+import { DetailPage, DetailState } from "pages/detail.slint";
+import { StreamsPage, StreamsState } from "pages/streams.slint";
+import { PlayerPage, PlayerState } from "pages/player.slint";
+import { LibraryPage, LibraryState } from "pages/library.slint";
+import { DiscoverPage, DiscoverState } from "pages/discover.slint";
+import { CalendarPage, CalendarState } from "pages/calendar.slint";
+import { DownloadsPage, DownloadsState } from "pages/downloads.slint";
+import { SettingsPage, SettingsState } from "pages/settings.slint";
+import { AddonsPage, AddonsState } from "pages/addons.slint";
+
+export { Theme, Images, App, Keys, Dialog, HomeState, SearchState, DetailState, StreamsState, PlayerState, LibraryState, DiscoverState, CalendarState, DownloadsState, SettingsState, AddonsState, Page, Poster, Row, StreamItem, Episode, Span, SubLine, SettingRow, AddonRow, DlRow, CalCell, CalEp }
+
+export component MainWindow inherits Window {
+    title: "Lumo";
+    icon: @image-url("../assets/lumo.png");
+    background: #000000;
+    preferred-width: 1280px;
+    preferred-height: 760px;
+    min-width: App.android ? 0px : 860px;
+    min-height: App.android ? 0px : 500px;
+    default-font-size: Theme.sp(15);
+
+    // veličina prostora za stranice (bez sistemskih traka na telefonu)
+    property <length> page-w: self.width - self.safe-l - self.safe-r;
+    property <length> page-h: self.height - self.safe-t - self.safe-b;
+    changed page-w => { App.size-changed(self.page-w, self.page-h); }
+    changed page-h => { App.size-changed(self.page-w, self.page-h); }
+
+    function refocus() {
+        if (Dialog.kind != 0) {
+            dlg.take-focus();
+            return;
+        }
+        if (App.top == Page.home) {
+            home.focus();
+        } else if (App.top == Page.search) {
+            search.take-focus();
+        } else if (App.top == Page.detail) {
+            detail.focus();
+        } else if (App.top == Page.streams) {
+            streams.focus();
+        } else if (App.top == Page.player) {
+            player.focus();
+        } else if (App.top == Page.library) {
+            library.focus();
+        } else if (App.top == Page.discover) {
+            discover.focus();
+        } else if (App.top == Page.calendar) {
+            calendar.focus();
+        } else if (App.top == Page.downloads) {
+            downloads.focus();
+        } else if (App.top == Page.settings) {
+            settings.focus();
+        } else if (App.top == Page.addons) {
+            addons.focus();
+        }
+    }
+    changed top => { root.refocus(); }
+    property <Page> top: App.top;
+    // telefon (Android 15+): sistemske trake preko prozora — stranice unutar bezbedne oblasti,
+    // plejer preko celog ekrana
+    property <length> safe-l: root.safe-area-insets.left;
+    property <length> safe-t: root.safe-area-insets.top;
+    property <length> safe-r: root.safe-area-insets.right;
+    property <length> safe-b: root.safe-area-insets.bottom;
+    property <int> focus-seq: App.focus-seq;
+    changed focus-seq => { root.refocus(); }
+    property <int> dialog-kind: Dialog.kind;
+    changed dialog-kind => { root.refocus(); }
+    init => { root.refocus(); }
+
+    home := HomePage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.home;
+    }
+    search := SearchPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.search;
+    }
+    detail := DetailPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.detail;
+    }
+    streams := StreamsPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.streams;
+    }
+    library := LibraryPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.library;
+    }
+    discover := DiscoverPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.discover;
+    }
+    calendar := CalendarPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.calendar;
+    }
+    downloads := DownloadsPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.downloads;
+    }
+    settings := SettingsPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.settings;
+    }
+    addons := AddonsPage {
+        x: root.safe-l;
+        y: root.safe-t;
+        width: root.width - root.safe-l - root.safe-r;
+        height: root.height - root.safe-t - root.safe-b;
+        visible: App.top == Page.addons;
+    }
+    player := PlayerPage {
+        visible: App.top == Page.player;
+    }
+
+    UpdateBanner {
+        x: root.width - self.width - root.safe-r - Theme.dp(App.phone ? 12 : 24);
+        y: root.height - self.height - root.safe-b - Theme.dp(App.phone ? 12 : 24);
+        max-w: min(Theme.dp(420), root.width - root.safe-l - root.safe-r - Theme.dp(App.phone ? 24 : 48));
+        shown: App.update-shown && App.top != Page.player;
+        title: App.update-title;
+        subtitle: App.update-subtitle;
+        busy: App.update-busy;
+        open => { App.update-open(); }
+        dismiss => { App.update-dismiss(); }
+    }
+
+    dlg := DialogView {
+        win-h: root.height;
+        avail-h: root.virtual-keyboard-size.height > 0 ? root.virtual-keyboard-position.y : root.height;
+        visible: Dialog.kind != 0;
+    }
+    Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - Theme.dp(56);
+        max-w: root.width - Theme.dp(80);
+        text: App.toast;
+        shown: App.toast-shown;
+    }
+}

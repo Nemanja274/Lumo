@@ -1,0 +1,343 @@
+// Detalji (DetailPage.qml): pozadina, naslov, info, Moja lista / odgledano, opis;
+// desno izvori (film) ili sezone i epizode (serija). Telefon uspravno: zaglavlje sa slikom gore.
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { BackButton, TvButton } from "../widgets.slint";
+import { StreamsView, EpisodesView } from "../lists.slint";
+import { Images } from "../images.slint";
+import { StreamItem, Episode, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global DetailState {
+    in property <string> name;
+    in property <string> background;
+    in property <string> meta-line;
+    in property <string> genres;
+    in property <string> description;
+    in property <bool> desc-expanded;
+    in property <string> status;
+    in property <bool> episodic;
+    in property <string> wl-text;
+    in property <string> watched-text;
+    in property <bool> local-shown;
+    // 0 nazad, 1 dugmad, 2 desno (izvori / epizode)
+    in property <int> zone;
+    in property <int> button;
+    // desno: 0 čipovi, 1 lista
+    in property <int> right-zone;
+    // izvori
+    in property <[StreamItem]> streams;
+    in property <string> streams-status;
+    in property <[string]> quality-chips;
+    in property <int> quality-selected;
+    in property <int> chip-focus;
+    in property <int> stream-current: -1;
+    // epizode
+    in property <[string]> seasons;
+    in property <int> season-index;
+    in property <[Episode]> episodes;
+    in property <int> season-focus;
+    in property <int> episode-current;
+    in property <int> center-seq;
+    callback back();
+    callback toggle-watchlist();
+    callback toggle-watched();
+    callback play-local();
+    callback toggle-desc();
+    callback stream-play(int);
+    callback stream-menu(int);
+    callback stream-download(int);
+    callback quality-pick(int);
+    callback episode-pick(int);
+    callback episode-menu(int);
+    callback season-pick(int);
+}
+
+// preuzet film: pušta se sa diska
+component LocalButton inherits TvButton {
+    text: "Pusti preuzeto";
+    icon: Icons.download-done;
+    focused: DetailState.zone == 1 && DetailState.button == 2;
+    clicked => { DetailState.play-local(); }
+}
+
+// Dugmad ispod naslova. Treće ("Pusti preuzeto") prelazi u drugi red kad ne staje u širinu
+// kolone (TV 960 dp, telefon, uzan prozor) umesto da se odseče; fokus (indeksi 0–2) je isti.
+component Buttons inherits VerticalLayout {
+    in property <length> avail;
+    property <bool> local: DetailState.local-shown && !DetailState.episodic;
+    property <length> gap: Theme.dp(10);
+    // prirodna širina trećeg dugmeta: tekst + ikona 20 + razmak 8 + ivice 40 (kao u TvButton-u)
+    property <bool> wrap: root.local
+        && b0.preferred-width + b1.preferred-width + measure.preferred-width + Theme.dp(68) + 2 * root.gap > root.avail;
+    spacing: root.gap;
+    alignment: start;
+    HorizontalLayout {
+        spacing: root.gap;
+        alignment: start;
+        b0 := TvButton {
+            text: DetailState.wl-text;
+            focused: DetailState.zone == 1 && DetailState.button == 0;
+            clicked => { DetailState.toggle-watchlist(); }
+            // samo za merenje teksta trećeg dugmeta (ne crta se)
+            measure := Text {
+                text: "Pusti preuzeto";
+                font-size: Theme.sp(15);
+                visible: false;
+            }
+        }
+        b1 := TvButton {
+            text: DetailState.watched-text;
+            focused: DetailState.zone == 1 && DetailState.button == 1;
+            clicked => { DetailState.toggle-watched(); }
+        }
+        if root.local && !root.wrap: LocalButton { }
+    }
+    if root.local && root.wrap: HorizontalLayout {
+        alignment: start;
+        LocalButton { }
+    }
+}
+
+component RightPanel inherits Rectangle {
+    in property <length> title-size: Theme.sp(18);
+    title := Text {
+        x: 0;
+        y: 0;
+        text: DetailState.episodic ? "Epizode" : "Izvori";
+        color: Theme.text;
+        font-size: root.title-size;
+        font-weight: 700;
+    }
+    if !DetailState.episodic: StreamsView {
+        y: title.preferred-height + Theme.dp(8);
+        height: root.height - self.y;
+        items: DetailState.streams;
+        status: DetailState.streams-status;
+        chips: DetailState.quality-chips;
+        chip-selected: DetailState.quality-selected;
+        zone: DetailState.zone == 2 ? DetailState.right-zone : -1;
+        chip-focus: DetailState.chip-focus;
+        current: DetailState.stream-current;
+        play(i) => { DetailState.stream-play(i); }
+        menu(i) => { DetailState.stream-menu(i); }
+        download(i) => { DetailState.stream-download(i); }
+        pick-chip(i) => { DetailState.quality-pick(i); }
+    }
+    if DetailState.episodic: EpisodesView {
+        y: title.preferred-height + Theme.dp(8);
+        height: root.height - self.y;
+        seasons: DetailState.seasons;
+        season-index: DetailState.season-index;
+        episodes: DetailState.episodes;
+        zone: DetailState.zone == 2 ? DetailState.right-zone : -1;
+        chip-focus: DetailState.season-focus;
+        current: DetailState.episode-current;
+        center-seq: DetailState.center-seq;
+        pick(i) => { DetailState.episode-pick(i); }
+        menu(i) => { DetailState.episode-menu(i); }
+        pick-season(i) => { DetailState.season-pick(i); }
+    }
+}
+
+export component DetailPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.detail, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    property <image> bg-img: Images.get(DetailState.background, Images.version);
+    property <string> bg-url: DetailState.background;
+    property <bool> active-bg: root.visible && !Images.suspended && bg-url != "";
+    property <bool> need-bg: self.active-bg && bg-img.width == 0;
+    changed bg-url => {
+        if (self.active-bg) {
+            Images.want(self.bg-url, root.width, App.phone ? Theme.dp(210) : root.height);
+        }
+    }
+    changed active-bg => {
+        if (self.active-bg) {
+            Images.want(self.bg-url, root.width, App.phone ? Theme.dp(210) : root.height);
+        }
+    }
+    changed need-bg => {
+        if (self.need-bg) {
+            Images.want(self.bg-url, root.width, App.phone ? Theme.dp(210) : root.height);
+        }
+    }
+
+    Rectangle {
+        background: Theme.bg;
+    }
+
+    // --- računar / TV / telefon položeno ---------------------------------------------------------
+    if !App.phone: Rectangle {
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.bg-img;
+            image-fit: cover;
+            opacity: root.bg-img.width > 0 ? 0.55 : 0;
+            animate opacity { duration: Theme.ultra ? 0ms : 250ms; }
+        }
+        Rectangle {
+            background: @linear-gradient(90deg, #0B0E14FA 0%, #0B0E14C7 50%, #0B0E1466 100%);
+        }
+        left := Flickable {
+            x: Theme.dp(48);
+            y: Theme.dp(40);
+            width: (parent.width - Theme.dp(96) - Theme.dp(36)) * 0.42;
+            height: parent.height - Theme.dp(64);
+            content-height: info.preferred-height;
+            info := VerticalLayout {
+                width: left.width;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: Theme.dp(14);
+                    BackButton {
+                        y: (parent.height - self.height) / 2;
+                        focused: DetailState.zone == 0;
+                        clicked => { DetailState.back(); }
+                    }
+                    Text {
+                        text: DetailState.name;
+                        color: Theme.text;
+                        font-size: Theme.sp(32);
+                        font-weight: 700;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        max-height: Theme.sp(32) * 1.3 * 2;
+                        vertical-alignment: center;
+                    }
+                }
+                if DetailState.meta-line != "": Text {
+                    text: DetailState.meta-line;
+                    color: Theme.accent;
+                    font-size: Theme.sp(15);
+                    wrap: word-wrap;
+                    // gornji razmak 10dp
+                    height: self.preferred-height + Theme.dp(10);
+                    vertical-alignment: bottom;
+                }
+                if DetailState.genres != "": Text {
+                    text: DetailState.genres;
+                    color: Theme.text2;
+                    font-size: Theme.sp(14);
+                    height: self.preferred-height + Theme.dp(4);
+                    vertical-alignment: bottom;
+                }
+                Rectangle {
+                    height: Theme.dp(14);
+                }
+                Buttons {
+                    avail: left.width;
+                }
+                desc := Text {
+                    text: DetailState.description;
+                    color: Theme.text;
+                    font-size: Theme.sp(15);
+                    wrap: word-wrap;
+                    overflow: elide;
+                    property <length> limit: Theme.sp(15) * 1.35 * (DetailState.desc-expanded ? 40 : 10);
+                    height: min(self.preferred-height, self.limit) + Theme.dp(16);
+                    vertical-alignment: bottom;
+                    TouchArea {
+                        clicked => { DetailState.toggle-desc(); }
+                    }
+                }
+                if DetailState.status != "": Text {
+                    text: DetailState.status;
+                    color: Theme.text2;
+                    font-size: Theme.sp(14);
+                    height: self.preferred-height + Theme.dp(16);
+                    vertical-alignment: bottom;
+                }
+            }
+        }
+        RightPanel {
+            x: left.x + left.width + Theme.dp(36);
+            y: Theme.dp(40);
+            width: (parent.width - Theme.dp(96) - Theme.dp(36)) * 0.58;
+            height: parent.height - Theme.dp(64);
+        }
+    }
+
+    // --- telefon uspravno -----------------------------------------------------------------------
+    if App.phone: VerticalLayout {
+        Rectangle {
+            height: Theme.dp(210);
+            clip: true;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.bg-img;
+                image-fit: cover;
+                opacity: root.bg-img.width > 0 ? 0.7 : 0;
+            }
+            Rectangle {
+                background: @linear-gradient(0deg, #000000E6 0%, #00000000 100%);
+            }
+            BackButton {
+                x: Theme.dp(10);
+                y: Theme.dp(10);
+                focused: DetailState.zone == 0;
+                clicked => { DetailState.back(); }
+            }
+            VerticalLayout {
+                x: Theme.dp(16);
+                width: parent.width - Theme.dp(32);
+                y: parent.height - self.preferred-height - Theme.dp(10);
+                height: self.preferred-height;
+                spacing: Theme.dp(4);
+                Text {
+                    text: DetailState.name;
+                    color: Theme.text;
+                    font-size: Theme.sp(24);
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-height: Theme.sp(24) * 1.3 * 2;
+                }
+                if DetailState.meta-line != "": Text {
+                    text: DetailState.meta-line;
+                    color: Theme.accent;
+                    font-size: Theme.sp(13);
+                    wrap: word-wrap;
+                }
+            }
+        }
+        VerticalLayout {
+            padding-left: Theme.dp(16);
+            padding-right: Theme.dp(16);
+            padding-top: Theme.dp(8);
+            spacing: Theme.dp(6);
+            if DetailState.genres != "": Text {
+                text: DetailState.genres;
+                color: Theme.text2;
+                font-size: Theme.sp(13);
+                wrap: word-wrap;
+            }
+            Buttons {
+                avail: root.width - Theme.dp(32);
+            }
+            if DetailState.description != "": Text {
+                text: DetailState.description;
+                color: Theme.text;
+                font-size: Theme.sp(14);
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: Theme.sp(14) * 1.35 * (DetailState.desc-expanded ? 40 : 3);
+                TouchArea {
+                    clicked => { DetailState.toggle-desc(); }
+                }
+            }
+            if DetailState.status != "": Text {
+                text: DetailState.status;
+                color: Theme.text2;
+                font-size: Theme.sp(13);
+            }
+            RightPanel {
+                vertical-stretch: 1;
+                title-size: Theme.sp(17);
+            }
+        }
+    }
+}

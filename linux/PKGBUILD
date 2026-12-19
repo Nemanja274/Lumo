@@ -1,0 +1,25 @@
+# Lumo 2.0 — paket za CachyOS / Arch Linux od gotovog programa iz ovog foldera.
+#   makepkg -si        (instalira za sve korisnike; ./install.sh je za samo tvog korisnika)
+pkgname=lumo
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Lumo — Stremio addon plejer: filmovi i serije, torrent strim, titlovi, preskakanje uvoda"
+arch=('x86_64')
+license=('GPL-3.0-or-later')
+depends=('mpv' 'fontconfig' 'libxkbcommon' 'hicolor-icon-theme')
+optdepends=('kdialog: izbor foldera za preuzimanja na KDE-u'
+            'zenity: izbor foldera za preuzimanja na GNOME-u')
+source=('lumo-x86-64' 'lumo-x86-64-v3' 'lumo.svg' 'lumo.desktop')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+options=(!strip !debug)
+
+package() {
+  # verzija za ovaj procesor: x86-64-v3 (AVX2) ako ga podržava
+  local bin=lumo-x86-64
+  if /usr/lib/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v3 (supported'; then
+    bin=lumo-x86-64-v3
+  fi
+  install -Dm755 "$srcdir/$bin" "$pkgdir/usr/bin/lumo"
+  install -Dm644 "$srcdir/lumo.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/lumo.svg"
+  install -Dm644 "$srcdir/lumo.desktop" "$pkgdir/usr/share/applications/lumo.desktop"
+}

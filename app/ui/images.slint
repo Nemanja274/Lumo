@@ -1,0 +1,8 @@
+// Slike: Rust ih preuzima i čuva; verzija raste kad stigne nova ili se keš oslobodi.
+export global Images {
+    in property <int> version;
+    in property <bool> suspended;
+    pure callback get(string, int) -> image;
+    // url, širina, visina (logički pikseli)
+    callback want(string, length, length);
+}

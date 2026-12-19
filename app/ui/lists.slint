@@ -1,0 +1,306 @@
+// Liste: čipovi (ChipBar), izvori (StreamsList), sezone + epizode (EpisodesBrowser).
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Icon, Chip, ListCard } from "widgets.slint";
+import { StreamItem, Episode } from "structs.slint";
+
+// Vodoravni niz čipova; fokusiran (ili izabran) čip je uvek vidljiv.
+export component ChipBar inherits Rectangle {
+    in property <[string]> chips;
+    in property <int> selected: -1;
+    // fokusiran čip (-1 = niz nema fokus)
+    in property <int> focus-index: -1;
+    callback picked(int);
+    height: Theme.dp(40);
+    property <int> target: focus-index >= 0 ? focus-index : selected;
+    function reveal(x: length, w: length) {
+        let pad = Theme.dp(24);
+        if (x < -flick.content-x) {
+            flick.scroll-to({ x: max(0, x - pad), y: 0 }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        } else if (x + w > -flick.content-x + flick.width) {
+            flick.scroll-to({ x: x + w - flick.width + pad, y: 0 }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        }
+    }
+    flick := Flickable {
+        content-width: row.preferred-width;
+        content-height: self.height;
+        row := HorizontalLayout {
+            spacing: Theme.dp(10);
+            alignment: start;
+            for c[i] in root.chips: Chip {
+                y: (root.height - self.height) / 2;
+                text: c;
+                selected: i == root.selected;
+                focused: i == root.focus-index;
+                clicked => { root.picked(i); }
+                property <bool> is-target: i == root.target;
+                changed is-target => {
+                    if (self.is-target) {
+                        root.reveal(self.x, self.width);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Izvor (stavka liste izvora): naziv levo, opis i addon desno; dugme Preuzmi pod mišem.
+component StreamCard inherits ListCard {
+    in property <StreamItem> item;
+    callback download();
+    height: max(name-text.preferred-height, info.preferred-height) + Theme.dp(24);
+    name-text := Text {
+        x: Theme.dp(16);
+        y: Theme.dp(12);
+        width: Theme.dp(140);
+        text: root.item.name;
+        color: Theme.text;
+        font-size: Theme.sp(15);
+        font-weight: 700;
+        wrap: word-wrap;
+        overflow: elide;
+        max-height: Theme.sp(15) * 1.3 * 3;
+    }
+    info := VerticalLayout {
+        x: name-text.x + name-text.width + Theme.dp(14);
+        y: Theme.dp(12);
+        width: root.width - self.x - Theme.dp(16) - (root.item.downloadable ? Theme.dp(44) : 0);
+        spacing: Theme.dp(4);
+        if root.item.title != "": Text {
+            text: root.item.title;
+            color: Theme.text;
+            font-size: Theme.sp(14);
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: Theme.sp(14) * 1.3 * 4;
+        }
+        Text {
+            text: root.item.addon-line;
+            color: Theme.text2;
+            font-size: Theme.sp(12);
+            overflow: elide;
+        }
+    }
+    // Preuzmi (miš); tastaturom: meni → Preuzmi
+    if root.item.downloadable && (root.hovered || dl-ta.has-hover): Rectangle {
+        x: root.width - self.width - Theme.dp(12);
+        y: (root.height - self.height) / 2;
+        width: Theme.dp(36);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: dl-ta.has-hover ? Theme.accent : Theme.item;
+        Icon {
+            width: Theme.dp(20);
+            height: self.width;
+            path: Icons.download;
+            color: dl-ta.has-hover ? Theme.accent-ink : Theme.text;
+        }
+    }
+    dl-ta := TouchArea {
+        x: root.width - Theme.dp(48);
+        y: (root.height - Theme.dp(36)) / 2;
+        width: Theme.dp(36);
+        height: Theme.dp(36);
+        enabled: root.item.downloadable && (root.hovered || self.has-hover);
+        mouse-cursor: pointer;
+        clicked => { root.download(); }
+    }
+}
+
+// Lista izvora sa čipovima kvaliteta iznad.
+export component StreamsView inherits Rectangle {
+    in property <[StreamItem]> items;
+    in property <string> status;
+    in property <[string]> chips;
+    in property <int> chip-selected: -1;
+    // -1 nema fokus, 0 čipovi, 1 lista
+    in property <int> zone: -1;
+    in property <int> chip-focus;
+    in property <int> current: -1;
+    callback play(int);
+    callback menu(int);
+    callback download(int);
+    callback pick-chip(int);
+
+    function reveal(y: length, h: length) {
+        if (y < -list.content-y) {
+            list.scroll-to({ x: 0, y: y - Theme.dp(4) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        } else if (y + h > -list.content-y + list.height) {
+            list.scroll-to({ x: 0, y: y + h - list.height + Theme.dp(8) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        }
+    }
+    property <length> chips-h: root.chips.length >= 2 ? Theme.dp(40) + Theme.dp(8) : 0;
+    if root.chips.length >= 2: ChipBar {
+        y: 0;
+        width: root.width;
+        chips: root.chips;
+        selected: root.chip-selected;
+        focus-index: root.zone == 0 ? root.chip-focus : -1;
+        picked(i) => { root.pick-chip(i); }
+    }
+    status-text := Text {
+        y: root.chips-h;
+        width: root.width;
+        visible: root.status != "";
+        height: root.status != "" ? self.preferred-height : 0;
+        text: root.status;
+        color: Theme.text2;
+        font-size: Theme.sp(14);
+        wrap: word-wrap;
+    }
+    list := Flickable {
+        y: root.chips-h + (root.status != "" ? status-text.height + Theme.dp(8) : 0);
+        height: root.height - self.y;
+        content-height: col.preferred-height + Theme.dp(28);
+        col := VerticalLayout {
+            y: Theme.dp(4);
+            padding-left: Theme.dp(8);
+            padding-right: Theme.dp(8);
+            spacing: Theme.dp(8);
+            for it[i] in root.items: StreamCard {
+                item: it;
+                current: root.zone == 1 && i == root.current;
+                property <bool> is-cur: i == root.current && root.zone == 1;
+                changed is-cur => {
+                    if (self.is-cur) {
+                        root.reveal(self.y, self.height);
+                    }
+                }
+                clicked => { root.play(i); }
+                menu => { root.menu(i); }
+                download => { root.download(i); }
+            }
+        }
+    }
+}
+
+// Epizoda: broj, naslov, datum, opis, oznaka (✓ / % / ▶ sada) i preuzimanje.
+component EpisodeCard inherits ListCard {
+    in property <Episode> ep;
+    height: max(Theme.dp(64), col.preferred-height + Theme.dp(20));
+    num := Text {
+        x: Theme.dp(14);
+        width: Theme.dp(44);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: root.ep.num;
+        color: Theme.accent;
+        font-size: Theme.sp(20);
+        font-weight: 700;
+    }
+    col := VerticalLayout {
+        x: num.x + num.width + Theme.dp(10);
+        width: root.width - self.x - right.preferred-width - Theme.dp(34);
+        alignment: center;
+        spacing: Theme.dp(2);
+        Text {
+            text: root.ep.title;
+            color: root.ep.playing ? Theme.accent : Theme.text;
+            font-size: Theme.sp(16);
+            font-weight: 700;
+            overflow: elide;
+        }
+        if root.ep.date != "": Text {
+            text: root.ep.date;
+            color: Theme.text2;
+            font-size: Theme.sp(12);
+        }
+        if root.ep.overview != "": Text {
+            text: root.ep.overview;
+            color: Theme.text2;
+            font-size: Theme.sp(13);
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: Theme.sp(13) * 1.3 * 2;
+        }
+    }
+    right := HorizontalLayout {
+        x: root.width - self.preferred-width - Theme.dp(16);
+        spacing: Theme.dp(10);
+        alignment: end;
+        if root.ep.dl-state != "": HorizontalLayout {
+            spacing: Theme.dp(3);
+            Icon {
+                y: (root.height - self.height) / 2;
+                width: Theme.dp(20);
+                height: self.width;
+                path: root.ep.dl-state == "done" ? Icons.download-done : Icons.download;
+                color: root.ep.dl-state == "failed" ? #FF7B7B : (root.ep.dl-state == "done" ? Theme.mark : Theme.accent);
+            }
+            if root.ep.dl-text != "": Text {
+                vertical-alignment: center;
+                text: root.ep.dl-text;
+                color: root.ep.dl-state == "done" ? Theme.mark : Theme.accent;
+                font-size: Theme.sp(12);
+            }
+        }
+        if root.ep.mark != "": Text {
+            vertical-alignment: center;
+            text: root.ep.mark;
+            color: Theme.accent;
+            font-size: Theme.sp(14);
+        }
+    }
+}
+
+// Sezone (čipovi) + lista epizoda — na stranici serije i u plejeru.
+export component EpisodesView inherits Rectangle {
+    in property <[string]> seasons;
+    in property <int> season-index;
+    in property <[Episode]> episodes;
+    // -1 nema fokus, 0 čipovi sezona, 1 lista
+    in property <int> zone: -1;
+    in property <int> chip-focus;
+    in property <int> current;
+    // povećava se kad lista treba da centrira trenutnu epizodu
+    in property <int> center-seq;
+    callback pick(int);
+    callback menu(int);
+    callback pick-season(int);
+
+    function reveal(y: length, h: length) {
+        if (y < -list.content-y) {
+            list.scroll-to({ x: 0, y: y - Theme.dp(4) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        } else if (y + h > -list.content-y + list.height) {
+            list.scroll-to({ x: 0, y: y + h - list.height + Theme.dp(8) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        }
+    }
+    // trenutna epizoda na sredinu (približno: kartice su slične visine)
+    changed center-seq => {
+        let h = col.preferred-height / max(1, root.episodes.length);
+        list.scroll-to({ x: 0, y: root.current * h + h / 2 - list.height / 2 }, ScrollBehavior.instant);
+    }
+    property <length> chips-h: root.seasons.length > 1 ? Theme.dp(44) + Theme.dp(8) : 0;
+    if root.seasons.length > 1: ChipBar {
+        y: 0;
+        height: Theme.dp(44);
+        width: root.width;
+        chips: root.seasons;
+        selected: root.season-index;
+        focus-index: root.zone == 0 ? root.chip-focus : -1;
+        picked(i) => { root.pick-season(i); }
+    }
+    list := Flickable {
+        y: root.chips-h;
+        height: root.height - self.y;
+        content-height: col.preferred-height + Theme.dp(28);
+        col := VerticalLayout {
+            y: Theme.dp(4);
+            padding-left: Theme.dp(8);
+            padding-right: Theme.dp(8);
+            spacing: Theme.dp(8);
+            for e[i] in root.episodes: EpisodeCard {
+                ep: e;
+                current: root.zone == 1 && i == root.current;
+                property <bool> is-cur: i == root.current && root.zone == 1;
+                changed is-cur => {
+                    if (self.is-cur) {
+                        root.reveal(self.y, self.height);
+                    }
+                }
+                clicked => { root.pick(i); }
+                menu => { root.menu(i); }
+            }
+        }
+    }
+}

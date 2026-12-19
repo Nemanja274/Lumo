@@ -1,0 +1,38 @@
+[package]
+name = "lumo-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+chrono.workspace = true
+sha1 = "0.10"
+sha2 = "0.10"
+httpdate = "1"
+base64 = "0.22"
+encoding_rs = "0.8"
+realfft = "3"
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+# TLS: rustls sa "ring" (mali C/asm deo, gradi se i za Windows i Android; bez aws-lc i OpenSSL-a)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+librqbit = { version = "9.1", default-features = false }
+# samo da se uključe funkcije librqbit-core koje traže "sha1" (implementacija je naša, vendor/sha1w)
+librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "fs"] }
+anyhow = "1"
+libloading = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_System_Power", "Win32_System_Threading", "Win32_UI_Shell", "Win32_System_Com"] }

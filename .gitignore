@@ -1,0 +1,32 @@
+# Rust / Cargo build artefakti
+/target/
+/target-*/
+
+# Kompajlirani instalateri i binarni fajlovi
+/windows/*.exe
+/windows/libmpv-2.dll
+/linux/lumo-x86-64*
+/linux/*.tar.gz
+/linux/*.pkg.tar.*
+/linux/pkg/
+/linux/src/
+
+# Android lokalne putanje, keševi i kompajlirane biblioteke
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/local.properties
+/android/skia-binaries/
+*.jks
+*.keystore
+
+# IDE, okruženje i privremeni fajlovi
+.idea/
+.vscode/
+*.iml
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.log

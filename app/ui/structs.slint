@@ -1,0 +1,108 @@
+// Podaci koje Rust šalje ekranima.
+
+export struct Poster {
+    id: string,
+    type: string,
+    name: string,
+    poster: string,
+    // "poster" | "landscape" | "square"
+    shape: string,
+    // oznaka poslednje gledane epizode (npr. S2E5)
+    badge: string,
+    // ✓: odgledano do kraja
+    done: bool,
+    // napredak filma (-1 = nema)
+    fraction: float,
+}
+
+export struct Row {
+    key: string,
+    title: string,
+    // "catalog" | "continue" | "watchlist"
+    kind: string,
+    status: string,
+    items: [Poster],
+    focus: int,
+}
+
+export struct Span {
+    text: string,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    color: color,
+    has-color: bool,
+}
+
+export struct SubLine {
+    spans: [Span],
+    plain: string,
+    single: bool,
+}
+
+export enum Page { home, search, discover, library, calendar, downloads, settings, addons, detail, streams, player }
+
+export struct StreamItem {
+    name: string,
+    title: string,
+    addon-line: string,
+    downloadable: bool,
+}
+
+export struct Episode {
+    id: string,
+    num: string,
+    title: string,
+    date: string,
+    overview: string,
+    // ✓ / 45% / ▶ sada
+    mark: string,
+    playing: bool,
+    // "" | "done" | "running" | "queued" | "paused" | "failed"
+    dl-state: string,
+    dl-text: string,
+}
+
+export struct SettingRow {
+    key: string,
+    title: string,
+    value: string,
+    summary: string,
+}
+
+export struct AddonRow {
+    name: string,
+    description: string,
+    caps: string,
+}
+
+export struct DlRow {
+    id: string,
+    // naslov grupe (prikazuje se iznad prve stavke grupe)
+    group: string,
+    show-group: bool,
+    line: string,
+    status: string,
+    state: string,
+    progress: float,
+    poster: string,
+}
+
+export struct CalCell {
+    day: int,
+    count: int,
+    poster1: string,
+    poster2: string,
+    today: bool,
+}
+
+export struct CalEp {
+    name: string,
+    line: string,
+    poster: string,
+    mark: string,
+    day: int,
+    date-label: string,
+    show-date: bool,
+    watched: bool,
+}

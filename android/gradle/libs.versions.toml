@@ -1,0 +1,10 @@
+[versions]
+agp = "9.5.0"
+# libmpv + FFmpeg za Android (mpv-android build skripte), Maven Central
+libmpv = "1.1.0"
+
+[libraries]
+libmpv = { group = "dev.jdtech.mpv", name = "libmpv", version.ref = "libmpv" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

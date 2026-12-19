@@ -1,0 +1,53 @@
+// Mreža postera (GridView iz Biblioteke i Istraži): kolone široke koliko poster + razmak, centrirano.
+import { Theme } from "theme.slint";
+import { PosterCard } from "poster.slint";
+import { Poster } from "structs.slint";
+
+export component PosterGrid inherits Rectangle {
+    in property <[Poster]> items;
+    in property <bool> active;
+    in property <int> current: -1;
+    in property <int> top-seq;
+    callback open(int);
+    callback menu(int);
+    callback scrolled(length, length);
+    property <length> cell: Theme.poster-w + Theme.dp(14);
+    property <length> cell-h: Theme.poster-h + Theme.dp(40);
+    out property <int> columns: max(2, floor((root.width - Theme.gutter * 2 + Theme.dp(14)) / root.cell));
+    property <length> grid-x: (root.width - root.columns * root.cell) / 2;
+    property <length> margin: root.cell-h * 2;
+    property <int> hover-index: -1;
+    function reveal(y: length, h: length) {
+        if (y < -flick.content-y) {
+            flick.scroll-to({ x: 0, y: max(0, y - Theme.dp(10)) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        } else if (y + h > -flick.content-y + flick.height) {
+            flick.scroll-to({ x: 0, y: y + h - flick.height + Theme.dp(10) }, Theme.ultra ? ScrollBehavior.instant : ScrollBehavior.smooth);
+        }
+    }
+    changed top-seq => { flick.scroll-to({ x: 0, y: 0 }, ScrollBehavior.instant); }
+    flick := Flickable {
+        content-height: Theme.dp(10) + ceil(root.items.length / root.columns) * root.cell-h + Theme.dp(48);
+        changed content-y => { root.scrolled(-self.content-y, self.content-height - self.height); }
+        for p[i] in root.items: cell := Rectangle {
+            x: root.grid-x + mod(i, root.columns) * root.cell + Theme.dp(7);
+            y: Theme.dp(10) + floor(i / root.columns) * root.cell-h;
+            width: root.cell - Theme.dp(14);
+            height: root.cell-h;
+            z: (i == root.hover-index || (root.active && i == root.current)) ? 2 : 0;
+            property <bool> on-screen: self.y + self.height > -flick.content-y - root.margin && self.y < -flick.content-y + flick.height + root.margin;
+            property <bool> is-cur: root.active && i == root.current;
+            changed is-cur => {
+                if (self.is-cur) {
+                    root.reveal(self.y, root.cell-h);
+                }
+            }
+            if cell.on-screen: PosterCard {
+                meta: p;
+                focused: cell.is-cur;
+                open => { root.open(i); }
+                menu => { root.menu(i); }
+                hovered => { root.hover-index = i; }
+            }
+        }
+    }
+}

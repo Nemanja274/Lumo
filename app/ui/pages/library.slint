@@ -1,0 +1,110 @@
+// Biblioteka (LibraryPage.qml): naslovi sa Moje liste u mreži postera; filteri; Kalendar i Preuzimanja.
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { BackButton, TvButton, Chip } from "../widgets.slint";
+import { PosterGrid } from "../grid.slint";
+import { Poster, Page } from "../structs.slint";
+import { Keys, App } from "../app.slint";
+
+export global LibraryState {
+    in property <[Poster]> items;
+    in property <[string]> chips;
+    in property <int> chip-selected;
+    in property <string> empty-text;
+    in property <string> downloads-text: "Preuzimanja";
+    // 0 nazad, 1 dugmad (0 kalendar, 1 preuzimanja), 2 čipovi, 3 mreža
+    in property <int> zone;
+    in property <int> index;
+    in property <int> chip-focus;
+    in property <int> current;
+    in property <int> top-seq;
+    callback back();
+    callback calendar();
+    callback downloads();
+    callback pick-chip(int);
+    callback open(int);
+    callback menu(int);
+}
+
+export component LibraryPage inherits FocusScope {
+    key-pressed(e) => {
+        return Keys.key(Page.library, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+    }
+    Rectangle {
+        background: Theme.bg;
+    }
+    head := VerticalLayout {
+        x: Theme.gutter;
+        y: Theme.dp(24);
+        width: root.width - Theme.gutter * 2;
+        height: self.preferred-height;
+        spacing: Theme.dp(14);
+        HorizontalLayout {
+            spacing: Theme.dp(14);
+            BackButton {
+                y: (parent.height - self.height) / 2;
+                focused: LibraryState.zone == 0;
+                clicked => { LibraryState.back(); }
+            }
+            Text {
+                vertical-alignment: center;
+                text: "Biblioteka";
+                color: Theme.text;
+                font-size: Theme.sp(App.phone ? 22 : 26);
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            // Kalendar epizoda i preuzeti video zapisi su "pored" Moje liste
+            TvButton {
+                height: self.preferred-height;
+                y: (parent.height - self.height) / 2;
+                text: App.phone ? "" : "Kalendar";
+                icon: Icons.calendar;
+                focused: LibraryState.zone == 1 && LibraryState.index == 0;
+                clicked => { LibraryState.calendar(); }
+            }
+            TvButton {
+                height: self.preferred-height;
+                y: (parent.height - self.height) / 2;
+                text: App.phone ? "" : LibraryState.downloads-text;
+                icon: Icons.download;
+                focused: LibraryState.zone == 1 && LibraryState.index == 1;
+                clicked => { LibraryState.downloads(); }
+            }
+        }
+        Flickable {
+            height: Theme.dp(40);
+            content-width: chips-row.preferred-width;
+            chips-row := HorizontalLayout {
+                spacing: Theme.dp(10);
+                alignment: start;
+                for c[i] in LibraryState.chips: Chip {
+                    y: (parent.height - self.height) / 2;
+                    text: c;
+                    selected: i == LibraryState.chip-selected;
+                    focused: LibraryState.zone == 2 && i == LibraryState.chip-focus;
+                    clicked => { LibraryState.pick-chip(i); }
+                }
+            }
+        }
+    }
+    grid := PosterGrid {
+        y: head.y + head.height + Theme.dp(16);
+        height: root.height - self.y;
+        items: LibraryState.items;
+        active: LibraryState.zone == 3;
+        current: LibraryState.current;
+        top-seq: LibraryState.top-seq;
+        open(i) => { LibraryState.open(i); }
+        menu(i) => { LibraryState.menu(i); }
+    }
+    if LibraryState.items.length == 0: Text {
+        x: (root.width - self.width) / 2;
+        y: grid.y + (grid.height - self.height) / 2;
+        text: LibraryState.empty-text;
+        color: Theme.text2;
+        font-size: Theme.sp(16);
+        horizontal-alignment: center;
+    }
+}

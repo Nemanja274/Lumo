@@ -1,0 +1,396 @@
+// Zajednički elementi (iz QML-a: Icon, NavButton, TvButton, BackButton, Chip, Spinner, Toast,
+// PlayerRound, PlayerAction, ListCard, PosterCard). Fokus je "focused" svojstvo koje postavlja
+// stranica (daljinski / tastatura), a miš ga zamenjuje lebdenjem.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export component Icon {
+    in property <string> path;
+    in property <brush> color: Theme.text;
+    width: Theme.dp(24);
+    height: Theme.dp(24);
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.path;
+        fill: root.color;
+        stroke-width: 0;
+    }
+}
+
+// Dugme gornje trake početnog ekrana: samo ikonica; natpis kad je miš iznad ili je dugme u fokusu.
+export component NavButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> focused;
+    callback clicked();
+    out property <bool> lit: focused || ta.has-hover;
+    height: Theme.dp(44);
+    width: lit ? Theme.dp(44) + Theme.dp(8) + label.preferred-width + Theme.dp(10) : self.height;
+    animate width { duration: Theme.ultra ? 0ms : 160ms; easing: ease-out; }
+    border-radius: self.height / 2;
+    background: lit ? Theme.accent : Theme.item;
+    animate background { duration: Theme.anim; }
+    clip: true;
+    ic := Icon {
+        x: (root.height - self.width) / 2;
+        width: Theme.dp(22);
+        height: self.width;
+        path: root.icon;
+        color: root.lit ? Theme.accent-ink : Theme.text;
+    }
+    label := Text {
+        x: ic.x + ic.width + Theme.dp(8);
+        text: root.text;
+        color: Theme.accent-ink;
+        font-size: Theme.sp(15);
+        vertical-alignment: center;
+        opacity: root.lit ? 1 : 0;
+        animate opacity { duration: Theme.ultra ? 0ms : 120ms; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Dugme sa tekstom: fokus/miš = narandžasto.
+export component TvButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> focused;
+    in property <bool> block;
+    in property <length> font-size: Theme.sp(15);
+    callback clicked();
+    out property <bool> lit: focused || ta.has-hover;
+    // samo ikona: okruglo dugme
+    min-width: root.text == "" && root.icon != "" ? self.min-height : row.preferred-width + Theme.dp(40);
+    preferred-width: self.min-width;
+    min-height: max(Theme.dp(40), label.preferred-height + Theme.dp(18));
+    preferred-height: self.min-height;
+    // u redu dugmadi se ne razvlači (razmak preuzima prazan element sa stretch 1)
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: self.height / 2;
+    background: lit ? Theme.accent : Theme.item;
+    animate background { duration: Theme.anim; }
+    row := HorizontalLayout {
+        x: root.block ? Theme.dp(20) : (root.width - self.preferred-width) / 2;
+        width: min(self.preferred-width, root.width - Theme.dp(20));
+        spacing: root.text == "" ? 0 : Theme.dp(8);
+        alignment: start;
+        if root.icon != "": Icon {
+            y: (root.height - self.height) / 2;
+            path: root.icon;
+            color: label.color;
+            width: Theme.dp(20);
+            height: Theme.dp(20);
+        }
+        label := Text {
+            text: root.text;
+            color: root.lit ? Theme.accent-ink : Theme.text;
+            font-size: root.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Strelica nazad (krug 44dp): fokus = narandžasto.
+export component BackButton inherits Rectangle {
+    in property <string> icon: Icons.back;
+    in property <bool> focused;
+    callback clicked();
+    out property <bool> lit: focused || ta.has-hover;
+    width: Theme.dp(44);
+    height: self.width;
+    border-radius: self.width / 2;
+    background: lit ? Theme.accent : (ta.pressed ? Theme.item-focused : #00000059);
+    animate background { duration: Theme.anim; }
+    Icon {
+        width: Theme.dp(22);
+        height: self.width;
+        path: root.icon;
+        color: root.lit ? Theme.accent-ink : Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Čip (sezone, filteri): izabran = providno narandžast okvir, fokus = puno narandžasto.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> focused;
+    callback clicked();
+    out property <bool> lit: focused || ta.has-hover;
+    min-width: label.preferred-width + Theme.dp(36);
+    preferred-width: self.min-width;
+    height: label.preferred-height + Theme.dp(16);
+    border-radius: self.height / 2;
+    background: lit ? Theme.accent : (selected ? Theme.chip-selected : Theme.item);
+    border-width: selected && !lit ? 1px : 0;
+    border-color: Theme.accent;
+    animate background { duration: Theme.anim; }
+    label := Text {
+        text: root.text;
+        color: root.lit ? Theme.accent-ink : Theme.text;
+        font-size: Theme.sp(14);
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Krug koji se okreće, narandžast.
+export component Spinner {
+    in property <brush> color: Theme.accent;
+    width: Theme.dp(48);
+    height: self.width;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 48;
+        viewbox-height: 48;
+        // luk od 270°
+        commands: "M 44 24 A 20 20 0 1 1 24 4";
+        stroke: root.color;
+        stroke-width: max(3px, root.width / 12);
+        stroke-line-cap: round;
+        fill: transparent;
+        transform-rotation: root.visible ? (mod(animation-tick(), 900ms) / 900ms) * 360deg : 0deg;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+    }
+}
+
+// Kratka poruka dole.
+export component Toast inherits Rectangle {
+    in property <string> text;
+    in property <bool> shown;
+    in property <length> max-w: 600px;
+    visible: self.opacity > 0;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: Theme.ultra ? 0ms : 160ms; }
+    width: min(label.preferred-width + Theme.dp(44), root.max-w);
+    height: label.preferred-height + Theme.dp(22);
+    border-radius: Theme.dp(20);
+    background: #232936ee;
+    border-width: 1px;
+    border-color: #ffffff33;
+    label := Text {
+        width: min(self.preferred-width, root.max-w - Theme.dp(44));
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.sp(15);
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+}
+
+// Trajno obaveštenje o dostupnom ažuriranju dole desno (ne gasi se samo; ima X dugme).
+export component UpdateBanner inherits Rectangle {
+    in property <bool> shown;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> busy;
+    in property <length> max-w: 420px;
+    callback open();
+    callback dismiss();
+    visible: self.opacity > 0;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: Theme.ultra ? 0ms : 160ms; }
+    property <length> text-pref: max(t-title.preferred-width, t-sub.preferred-width);
+    width: min(max(Theme.dp(268), root.text-pref + Theme.dp(106)), root.max-w);
+    height: max(Theme.dp(58), txt.preferred-height + Theme.dp(20));
+    border-radius: Theme.dp(14);
+    background: body-ta.has-hover ? #232a3af5 : #181e2bf2;
+    border-width: 1px;
+    border-color: body-ta.has-hover ? Theme.accent : #ffb54788;
+    animate background { duration: Theme.anim; }
+    animate border-color { duration: Theme.anim; }
+
+    // klik na telo obaveštenja otvara ažuriranje (X dugme je iznad pa ne aktivira ovo)
+    body-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+    }
+
+    Rectangle {
+        x: Theme.dp(12);
+        y: (root.height - self.height) / 2;
+        width: Theme.dp(34);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #ffb54724;
+        if !root.busy: Icon {
+            width: Theme.dp(18);
+            height: self.width;
+            path: Icons.download;
+            color: Theme.accent;
+        }
+        if root.shown && root.busy: Spinner {
+            width: Theme.dp(18);
+            height: self.width;
+            color: Theme.accent;
+        }
+    }
+
+    txt := VerticalLayout {
+        x: Theme.dp(56);
+        y: (root.height - self.height) / 2;
+        width: root.width - Theme.dp(102);
+        height: self.preferred-height;
+        spacing: Theme.dp(2);
+        t-title := Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.sp(14);
+            font-weight: 600;
+            overflow: elide;
+        }
+        t-sub := Text {
+            text: root.subtitle;
+            color: Theme.text2;
+            font-size: Theme.sp(12);
+            overflow: elide;
+        }
+    }
+
+    Rectangle {
+        x: root.width - self.width - Theme.dp(10);
+        y: (root.height - self.height) / 2;
+        width: Theme.dp(30);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: close-ta.pressed ? #ffffff33 : (close-ta.has-hover ? #ffffff22 : transparent);
+        animate background { duration: Theme.anim; }
+        Icon {
+            width: Theme.dp(16);
+            height: self.width;
+            path: Icons.close;
+            color: close-ta.has-hover ? Theme.text : Theme.text2;
+        }
+        close-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.dismiss(); }
+        }
+    }
+}
+
+// Okruglo dugme u sredini plejera (−10 s, pauza, +10 s).
+export component PlayerRound inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <length> icon-size: Theme.dp(38);
+    in property <bool> dim-icon;
+    in property <bool> focused;
+    callback clicked();
+    out property <bool> hovered: ta.has-hover;
+    width: Theme.dp(60);
+    height: self.width;
+    border-radius: self.width / 2;
+    background: focused ? #ffffff : (ta.pressed ? #ffffff40 : (ta.has-hover ? #00000080 : #00000059));
+    Icon {
+        width: root.icon-size;
+        height: self.width;
+        path: root.icon;
+        visible: !root.dim-icon;
+        color: root.focused ? #0B0E14 : #ffffff;
+    }
+    if root.label != "": Text {
+        y: (root.height - self.height) / 2 + Theme.dp(3);
+        text: root.label;
+        color: root.focused ? #0B0E14 : #ffffff;
+        font-size: Theme.sp(10);
+        font-weight: 700;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Akcija ispod vremenske linije (ikonica + natpis): fokus = belo.
+export component PlayerAction inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> compact;
+    in property <bool> focused;
+    callback clicked();
+    out property <length> full-width: Theme.dp(22) + Theme.dp(8) + label.preferred-width + Theme.dp(24);
+    out property <bool> hovered: ta.has-hover;
+    width: compact ? Theme.dp(42) : self.full-width;
+    height: Theme.dp(44);
+    border-radius: Theme.dp(8);
+    background: focused ? #ffffff : (ta.pressed ? #ffffff33 : (ta.has-hover ? #ffffff22 : transparent));
+    Icon {
+        x: root.compact ? (root.width - self.width) / 2 : Theme.dp(10);
+        width: Theme.dp(22);
+        height: self.width;
+        path: root.icon;
+        color: root.focused ? #0B0E14 : #ffffff;
+    }
+    label := Text {
+        x: Theme.dp(10) + Theme.dp(22) + Theme.dp(8);
+        visible: !root.compact;
+        text: root.text;
+        color: root.focused ? #0B0E14 : #ffffff;
+        font-size: Theme.sp(14);
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Stavka liste: fokus/miš = svetlija pozadina i narandžast okvir.
+export component ListCard inherits Rectangle {
+    in property <bool> current;
+    callback clicked();
+    callback menu();
+    out property <bool> hovered: ta.has-hover;
+    out property <bool> lit: current || ta.has-hover;
+    border-radius: Theme.dp(10);
+    background: lit ? Theme.item-focused : Theme.item;
+    border-width: current ? Theme.dp(2) : 0;
+    border-color: Theme.accent;
+    animate background { duration: Theme.anim; }
+    property <bool> long-fired;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.long-fired = false;
+                if (e.button == PointerEventButton.right) {
+                    root.menu();
+                }
+            }
+        }
+        clicked => {
+            if (!root.long-fired) {
+                root.clicked();
+            }
+        }
+    }
+    // dugo pritiskanje (dodir) = meni
+    Timer {
+        interval: 600ms;
+        running: ta.pressed && !root.long-fired;
+        triggered => {
+            root.long-fired = true;
+            root.menu();
+        }
+    }
+    @children
+}

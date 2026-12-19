@@ -1,0 +1,15 @@
+[package]
+name = "librqbit-sha1-wrapper"
+version = "9.1.0"
+edition = "2021"
+description = "Lumo: SHA-1/SHA-256 za librqbit preko čistog Rust-a (RustCrypto) — bez OpenSSL-a i aws-lc-a, isto na svim platformama"
+license = "Apache-2.0"
+
+[features]
+# imena kao u originalu (librqbit ih navodi); implementacija je uvek RustCrypto
+sha1-crypto-hash = []
+sha1-ring = []
+
+[dependencies]
+sha1 = "0.10"
+sha2 = "0.10"

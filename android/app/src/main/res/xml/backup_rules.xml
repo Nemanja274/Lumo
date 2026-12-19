@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 6–11: ključ Stremio sesije ostaje samo na ovom uređaju (ne ide u rezervnu kopiju).
+     Preuzeti video zapisi (i spisak sa linkovima izvora) se ne kopiraju: preveliki su za rezervnu kopiju. -->
+<full-backup-content>
+    <exclude domain="file" path="stremio.json" />
+    <exclude domain="file" path="stremio.json.tmp" />
+    <exclude domain="file" path="stremio_sync.json" />
+    <exclude domain="file" path="stremio_sync.json.tmp" />
+    <exclude domain="file" path="downloads.json" />
+    <exclude domain="file" path="downloads.json.tmp" />
+    <exclude domain="external" path="Movies/" />
+</full-backup-content>
