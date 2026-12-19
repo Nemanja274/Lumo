@@ -1,97 +1,286 @@
-// Podešavanja (SettingsPage.qml): isti redovi i opcije kao na Androidu.
+// Podešavanja: pregledne kategorije + podmeni „Napredna podešavanja“ (desktop, TV i telefon).
 import { Theme } from "../theme.slint";
 import { Tr } from "../i18n.slint";
-import { BackButton, ListCard } from "../widgets.slint";
+import { Icons } from "../icons.slint";
+import { BackButton, Icon } from "../widgets.slint";
 import { SettingRow, Page } from "../structs.slint";
 import { Keys, App } from "../app.slint";
 
 export global SettingsState {
     in property <[SettingRow]> rows;
+    in property <bool> advanced;
+    in property <string> version-label;
     // 0 nazad, 1 lista
     in property <int> zone: 1;
     in property <int> current;
+    in property <int> view-seq;
     callback back();
     callback activate(int);
+}
+
+component SettingItem inherits Rectangle {
+    in property <SettingRow> item;
+    in property <bool> focused;
+    in property <bool> first-row;
+    callback clicked();
+
+    pure function icon-path(name: string) -> string {
+        if (name == "language") { return Icons.language; }
+        if (name == "person") { return Icons.person; }
+        if (name == "extension") { return Icons.extension; }
+        if (name == "subtitles") { return Icons.subtitles; }
+        if (name == "check") { return Icons.check; }
+        if (name == "format-size") { return Icons.format-size; }
+        if (name == "sync") { return Icons.sync; }
+        if (name == "next") { return Icons.next; }
+        if (name == "hd") { return Icons.hd; }
+        if (name == "folder") { return Icons.folder; }
+        if (name == "tune") { return Icons.tune; }
+        if (name == "update") { return Icons.update; }
+        if (name == "cloud") { return Icons.cloud; }
+        if (name == "storage") { return Icons.storage; }
+        if (name == "memory") { return Icons.memory; }
+        if (name == "tv") { return Icons.tv; }
+        if (name == "bolt") { return Icons.bolt; }
+        if (name == "notifications") { return Icons.notifications; }
+        if (name == "delete") { return Icons.delete; }
+        return Icons.tune;
+    }
+
+    property <length> header-h: item.show-group ? Theme.dp(first-row ? 28 : 42) : 0px;
+    property <bool> lit: focused || ta.has-hover;
+    property <length> max-val-w: root.width * (App.phone ? 0.38 : 0.42);
+
+    height: header-h + card.height;
+
+    if item.show-group: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: header-h;
+        HorizontalLayout {
+            y: parent.height - Theme.dp(22);
+            height: Theme.dp(16);
+            padding-left: Theme.dp(4);
+            spacing: Theme.dp(8);
+            alignment: start;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: Theme.dp(3);
+                height: Theme.dp(12);
+                border-radius: Theme.dp(2);
+                background: Theme.accent;
+            }
+            Text {
+                text: item.group;
+                color: #9AA4B8;
+                font-size: Theme.sp(11.5);
+                font-weight: 700;
+                letter-spacing: Theme.dp(0.9);
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    card := Rectangle {
+        x: 0;
+        y: header-h;
+        width: parent.width;
+        height: max(Theme.dp(60), txt.preferred-height + Theme.dp(24));
+        border-radius: Theme.dp(12);
+        background: focused ? #222B3E : (ta.has-hover ? #1B2232 : #141925);
+        border-width: focused ? Theme.dp(2) : 1px;
+        border-color: focused ? Theme.accent : (ta.has-hover ? #ffffff26 : #ffffff10);
+        animate background { duration: Theme.anim; }
+        animate border-color { duration: Theme.anim; }
+
+        // ikona levo
+        Rectangle {
+            x: Theme.dp(14);
+            y: (parent.height - self.height) / 2;
+            width: Theme.dp(38);
+            height: self.width;
+            border-radius: Theme.dp(10);
+            background: lit ? #ffb54728 : (item.chevron ? #ffb54718 : #ffffff0c);
+            animate background { duration: Theme.anim; }
+            Icon {
+                width: Theme.dp(20);
+                height: self.width;
+                path: icon-path(item.icon);
+                color: (lit || item.chevron) ? Theme.accent : #C8D0DF;
+            }
+        }
+
+        // naslov + opis
+        txt := VerticalLayout {
+            x: Theme.dp(64);
+            height: self.preferred-height;
+            y: (parent.height - self.height) / 2;
+            width: max(Theme.dp(80), parent.width - Theme.dp(88) - right-box.width);
+            alignment: center;
+            spacing: Theme.dp(3);
+            Text {
+                text: item.title;
+                color: Theme.text;
+                font-size: Theme.sp(15.5);
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if item.summary != "": Text {
+                text: item.summary;
+                color: Theme.text2;
+                font-size: Theme.sp(12.2);
+                wrap: word-wrap;
+            }
+        }
+
+        // vrednost + strelica za podmeni
+        right-box := HorizontalLayout {
+            width: self.preferred-width;
+            x: parent.width - self.width - Theme.dp(14);
+            y: (parent.height - self.height) / 2;
+            height: Theme.dp(30);
+            spacing: Theme.dp(8);
+            alignment: end;
+
+            if item.value != "": Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: min(val-lbl.preferred-width + Theme.dp(20), max-val-w);
+                height: Theme.dp(28);
+                border-radius: Theme.dp(8);
+                background: item.muted-value ? #ffffff0d : (lit ? #ffb5472b : #ffb54718);
+                border-width: 1px;
+                border-color: item.muted-value ? #ffffff14 : #ffb54738;
+                val-lbl := Text {
+                    x: Theme.dp(10);
+                    width: parent.width - Theme.dp(20);
+                    height: parent.height;
+                    text: item.value;
+                    color: item.muted-value ? Theme.text2 : Theme.accent;
+                    font-size: Theme.sp(13);
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if item.chevron: Icon {
+                y: (parent.height - self.height) / 2;
+                width: Theme.dp(20);
+                height: self.width;
+                path: Icons.chevron-right;
+                color: lit ? Theme.accent : Theme.text2;
+            }
+        }
+
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
 }
 
 export component SettingsPage inherits FocusScope {
     key-pressed(e) => {
         return Keys.key(Page.settings, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
     }
+
+    property <length> content-w: min(root.width - Theme.gutter * 2, Theme.dp(880));
+    property <length> content-x: round((root.width - content-w) / 2 / 1px) * 1px;
+    property <int> seq: SettingsState.view-seq;
+    changed seq => {
+        if (SettingsState.advanced || SettingsState.current <= 0) {
+            list.scroll-to({ x: 0, y: 0 }, ScrollBehavior.instant);
+        }
+    }
+
     Rectangle {
         background: Theme.bg;
     }
-    head := HorizontalLayout {
-        x: Theme.gutter;
-        y: Theme.dp(32);
-        width: self.preferred-width;
-        height: self.preferred-height;
-        spacing: Theme.dp(14);
-        BackButton {
+
+    head := Rectangle {
+        x: content-x;
+        y: Theme.dp(App.phone ? 18 : 28);
+        width: content-w;
+        height: max(Theme.dp(46), title-col.preferred-height);
+
+        back-btn := BackButton {
+            x: 0;
             y: (parent.height - self.height) / 2;
             focused: SettingsState.zone == 0;
             clicked => { SettingsState.back(); }
         }
-        Text {
-            vertical-alignment: center;
-            text: Tr.t("Settings", "Podešavanja");
-            color: Theme.text;
-            font-size: Theme.sp(App.phone ? 24 : 28);
+
+        title-col := VerticalLayout {
+            x: back-btn.width + Theme.dp(14);
+            y: (parent.height - self.preferred-height) / 2;
+            width: parent.width - self.x - (ver-pill.visible ? ver-pill.width + Theme.dp(12) : 0px);
+            spacing: Theme.dp(2);
+            Text {
+                text: SettingsState.advanced ? Tr.t("Advanced settings", "Napredna podešavanja") : Tr.t("Settings", "Podešavanja");
+                color: Theme.text;
+                font-size: Theme.sp(App.phone ? 22 : 26);
+                font-weight: 700;
+                overflow: elide;
+            }
+            if SettingsState.advanced: Text {
+                text: Tr.t("Settings  ›  Engine, performance & storage", "Podešavanja  ›  Engine, performanse i memorija");
+                color: Theme.text2;
+                font-size: Theme.sp(12.5);
+                overflow: elide;
+            }
+        }
+
+        ver-pill := Rectangle {
+            visible: !SettingsState.advanced && SettingsState.version-label != "";
+            x: parent.width - self.width;
+            y: (parent.height - self.height) / 2;
+            width: ver-lbl.preferred-width + Theme.dp(22);
+            height: Theme.dp(28);
+            border-radius: self.height / 2;
+            background: #ffffff0e;
+            border-width: 1px;
+            border-color: #ffffff18;
+            ver-lbl := Text {
+                text: SettingsState.version-label;
+                color: Theme.text2;
+                font-size: Theme.sp(12);
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
         }
     }
+
     list := Flickable {
-        x: Theme.gutter;
-        y: head.y + head.height + Theme.dp(16);
-        width: root.width - Theme.gutter * 2;
+        x: content-x - Theme.dp(6);
+        y: head.y + head.height + Theme.dp(14);
+        width: content-w + Theme.dp(12);
         height: root.height - self.y;
-        content-height: col.preferred-height + Theme.dp(36);
+        content-height: col.preferred-height + Theme.dp(40);
         col := VerticalLayout {
-            y: Theme.dp(4);
-            spacing: Theme.dp(10);
-            padding-left: Theme.dp(8);
-            padding-right: Theme.dp(8);
-            for r[i] in SettingsState.rows: ListCard {
-                current: SettingsState.zone == 1 && i == SettingsState.current;
-                property <bool> is-cur: self.current;
+            y: Theme.dp(2);
+            spacing: Theme.dp(7);
+            padding-left: Theme.dp(6);
+            padding-right: Theme.dp(6);
+            for r[i] in SettingsState.rows: SettingItem {
+                item: r;
+                first-row: i == 0;
+                focused: SettingsState.zone == 1 && i == SettingsState.current;
+                property <bool> is-cur: self.focused;
                 changed is-cur => {
                     if (self.is-cur) {
-                        if (self.y < -list.content-y) {
-                            list.scroll-to({ x: 0, y: self.y }, ScrollBehavior.instant);
+                        if (i == 0) {
+                            list.scroll-to({ x: 0, y: 0 }, ScrollBehavior.instant);
+                        } else if (self.y < -list.content-y) {
+                            list.scroll-to({ x: 0, y: max(0px, self.y - Theme.dp(6)) }, ScrollBehavior.instant);
                         } else if (self.y + self.height > -list.content-y + list.height) {
-                            list.scroll-to({ x: 0, y: self.y + self.height - list.height + Theme.dp(8) }, ScrollBehavior.instant);
+                            list.scroll-to({ x: 0, y: self.y + self.height - list.height + Theme.dp(12) }, ScrollBehavior.instant);
                         }
                     }
                 }
-                height: max(Theme.dp(56), txt.preferred-height + Theme.dp(28));
                 clicked => { SettingsState.activate(i); }
-                txt := VerticalLayout {
-                    x: Theme.dp(20);
-                    width: parent.width - Theme.dp(56) - val.width;
-                    alignment: center;
-                    spacing: Theme.dp(2);
-                    Text {
-                        text: r.title;
-                        color: Theme.text;
-                        font-size: Theme.sp(16);
-                        wrap: word-wrap;
-                    }
-                    if r.summary != "": Text {
-                        text: r.summary;
-                        color: Theme.text2;
-                        font-size: Theme.sp(12);
-                        wrap: word-wrap;
-                    }
-                }
-                val := Text {
-                    x: parent.width - self.width - Theme.dp(20);
-                    width: min(self.preferred-width, parent.width * 0.4);
-                    text: r.value;
-                    color: Theme.accent;
-                    font-size: Theme.sp(15);
-                    horizontal-alignment: right;
-                    wrap: word-wrap;
-                    overflow: elide;
-                }
             }
         }
     }

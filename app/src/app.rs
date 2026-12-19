@@ -471,6 +471,7 @@ impl App {
     fn page_back(&self, p: Page) -> bool {
         match p {
             Page::Player => crate::player::page::back(self),
+            Page::Settings => crate::ui::settings::back(self),
             _ => false,
         }
     }

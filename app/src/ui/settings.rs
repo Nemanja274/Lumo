@@ -20,14 +20,39 @@ pub struct Settings {
     /// 0 nazad, 1 spisak
     zone: i32,
     current: i32,
+    /// podmeni „Napredna podešavanja“
+    advanced: bool,
+    /// zapamćen indeks u glavnom meniju pre ulaska u Napredna podešavanja
+    main_current: i32,
+    view_seq: i32,
     /// veličina keša (računa se u pozadini)
     cache: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { keys: vec![], model: Rc::new(VecModel::default()), zone: 1, current: 0, cache: "…".into() }
+        Settings {
+            keys: vec![],
+            model: Rc::new(VecModel::default()),
+            zone: 1,
+            current: 0,
+            advanced: false,
+            main_current: 0,
+            view_seq: 0,
+            cache: "…".into(),
+        }
     }
+}
+
+struct ItemSpec {
+    key: &'static str,
+    group: &'static str,
+    icon: &'static str,
+    title: String,
+    value: String,
+    summary: String,
+    chevron: bool,
+    muted_value: bool,
 }
 
 fn lang_label(codes: &str) -> String {
@@ -98,16 +123,17 @@ fn yes_no(b: bool, yes: &str, no: &str) -> String {
     if b { yes } else { no }.to_string()
 }
 
-/// s_settings: (ključ, naslov, vrednost, opis).
-fn rows(a: &App, cache: &str) -> Vec<(&'static str, String, String, String)> {
+/// Glavni ekran podešavanja, grupisan po kategorijama.
+fn main_rows(a: &App) -> Vec<ItemSpec> {
     let p = &a.core.prefs;
     let st = &a.core.stremio;
-    let (sv, mut ss) = if st.logged_in() {
+    let logged_in = st.logged_in();
+    let (sv, mut ss) = if logged_in {
         (
             st.email().filter(|e| !e.is_empty()).unwrap_or_else(|| tr("Connected", "Povezan").into()),
             tr(
-                "My list, \"Continue watching\" and watched status sync with Stremio both ways.",
-                "Moja lista, „Nastavi gledanje“ i odgledano se usklađuju sa Stremio-om u oba smera.",
+                "My list, \"Continue watching\" and watched status sync with Stremio both ways",
+                "Moja lista, „Nastavi gledanje“ i odgledano se usklađuju sa Stremio-om u oba smera",
             )
             .to_string(),
         )
@@ -115,8 +141,8 @@ fn rows(a: &App, cache: &str) -> Vec<(&'static str, String, String, String)> {
         (
             tr("Not connected", "Nije povezan").to_string(),
             tr(
-                "Sign in to keep My list, \"Continue watching\" and watched status in sync with Stremio (two-way).",
-                "Prijavi se da bi Moja lista, „Nastavi gledanje“ i odgledano bili isti kao na Stremio-u (u oba smera).",
+                "Sign in to sync My list, \"Continue watching\" and watched history with Stremio",
+                "Prijavi se za usklađivanje Moje liste, „Nastavi gledanje“ i istorije sa Stremio-om",
             )
             .to_string(),
         )
@@ -134,44 +160,177 @@ fn rows(a: &App, cache: &str) -> Vec<(&'static str, String, String, String)> {
     } else {
         format!("{n} addons")
     };
+    let sub_names = sub_size_names();
+    let inames = intro_names();
+    let ui_lang_idx = i18n::LANGS.iter().position(|x| *x == p.ui_lang()).unwrap_or(0);
+    let g_general = tr("GENERAL", "OPŠTE");
+    let g_subs = tr("SUBTITLES", "TITLOVI");
+    let g_playback = tr("PLAYBACK", "REPRODUKCIJA");
+    let g_system = tr("SYSTEM", "SISTEM");
+
+    let mut out = vec![
+        ItemSpec {
+            key: "language",
+            group: g_general,
+            icon: "language",
+            title: tr("Language", "Jezik aplikacije").into(),
+            value: i18n::LANG_NAMES[ui_lang_idx].into(),
+            summary: tr("Interface language (English or Serbian)", "Jezik korisničkog interfejsa (Engleski ili Srpski)").into(),
+            chevron: false,
+            muted_value: false,
+        },
+        ItemSpec {
+            key: "stremio",
+            group: g_general,
+            icon: "person",
+            title: tr("Stremio account", "Stremio nalog").into(),
+            value: sv,
+            summary: ss,
+            chevron: false,
+            muted_value: !logged_in,
+        },
+        ItemSpec {
+            key: "addons",
+            group: g_general,
+            icon: "extension",
+            title: tr("Addons", "Addoni").into(),
+            value: addons_value,
+            summary: tr("Catalogs, streams and subtitles: add, reorder or remove addons", "Katalozi, izvori i titlovi: dodavanje, redosled i uklanjanje addona").into(),
+            chevron: true,
+            muted_value: false,
+        },
+        ItemSpec {
+            key: "subLangs",
+            group: g_subs,
+            icon: "subtitles",
+            title: tr("Subtitle languages", "Jezici titlova").into(),
+            value: lang_label(&p.sub_langs()),
+            summary: tr("Only subtitles in these languages are shown in the player", "U plejeru se prikazuju samo titlovi na ovim jezicima").into(),
+            chevron: false,
+            muted_value: false,
+        },
+        ItemSpec {
+            key: "autoSubs",
+            group: g_subs,
+            icon: "check",
+            title: tr("Auto-enable subtitles", "Automatski uključi titlove").into(),
+            value: yes_no(p.auto_subs(), tr("Yes", "Da"), tr("No", "Ne")),
+            summary: tr("Picks the first subtitle matching your language order", "Bira prvi titl po redosledu jezika").into(),
+            chevron: false,
+            muted_value: !p.auto_subs(),
+        },
+        ItemSpec {
+            key: "subSize",
+            group: g_subs,
+            icon: "format-size",
+            title: tr("Subtitle size", "Veličina titlova").into(),
+            value: sub_names[p.sub_size().min(sub_names.len() - 1)].into(),
+            summary: tr("Can also be changed in the player (Subtitles → Size)", "Može da se menja i u plejeru (Titlovi → Veličina)").into(),
+            chevron: false,
+            muted_value: false,
+        },
+        ItemSpec {
+            key: "autoSubSync",
+            group: g_subs,
+            icon: "sync",
+            title: tr("Auto subtitle sync", "Automatska sinhronizacija titla").into(),
+            value: yes_no(p.auto_sub_sync(), tr("On", "Uključena"), tr("Off", "Isključena")),
+            summary: tr(
+                "Listens to speech and aligns addon subtitles automatically throughout the episode",
+                "Sluša govor i automatski poravnava titl sa addona kroz celu epizodu",
+            )
+            .into(),
+            chevron: false,
+            muted_value: !p.auto_sub_sync(),
+        },
+        ItemSpec {
+            key: "introMode",
+            group: g_playback,
+            icon: "next",
+            title: tr("Skip intro", "Preskakanje uvoda").into(),
+            value: inames[(p.intro_mode().max(0) as usize).min(inames.len() - 1)].into(),
+            summary: tr(
+                "Detects series intros from audio and online databases (TheIntroDB / IntroDB)",
+                "Prepoznaje uvod serije iz zvuka i online baza (TheIntroDB / IntroDB)",
+            )
+            .into(),
+            chevron: false,
+            muted_value: p.intro_mode() == 0,
+        },
+        ItemSpec {
+            key: "quality",
+            group: g_playback,
+            icon: "hd",
+            title: tr("Stream quality", "Kvalitet izvora").into(),
+            value: quality_label(&p.hidden_qualities()),
+            summary: tr("Disabled qualities are hidden from the streams list", "Isključeni kvaliteti se ne prikazuju u listi izvora").into(),
+            chevron: false,
+            muted_value: false,
+        },
+    ];
+    if !ANDROID {
+        out.push(ItemSpec {
+            key: "downloads",
+            group: g_playback,
+            icon: "folder",
+            title: tr("Downloads folder", "Folder za preuzimanja").into(),
+            value: a.core.downloads.root().to_string_lossy().to_string(),
+            summary: tr(
+                "Where downloaded series and movies are saved (existing downloads stay where they are)",
+                "Gde se čuvaju preuzete serije i filmovi (već preuzeto ostaje u starom folderu)",
+            )
+            .into(),
+            chevron: false,
+            muted_value: true,
+        });
+    }
+    out.push(ItemSpec {
+        key: "advanced",
+        group: g_system,
+        icon: "tune",
+        title: tr("Advanced settings", "Napredna podešavanja").into(),
+        value: tr("7 options", "7 opcija").into(),
+        summary: tr(
+            "Torrent sources, video buffer, hardware decoding, ultra mode, player, notifications, cache",
+            "Torrent izvori, bafer, hardversko dekodiranje, ultra režim, plejer, obaveštenja, keš",
+        )
+        .into(),
+        chevron: true,
+        muted_value: true,
+    });
+    let (upd_val, upd_sum) = crate::ui::update::settings_row(a);
+    let upd_muted = upd_val == tr("Up to date", "Ažurno") || upd_val == tr("Not configured", "Nije podešeno");
+    out.push(ItemSpec {
+        key: "update",
+        group: g_system,
+        icon: "update",
+        title: tr("Check for updates", "Proveri ažuriranja").into(),
+        value: upd_val,
+        summary: upd_sum,
+        chevron: false,
+        muted_value: upd_muted,
+    });
+    out
+}
+
+/// Podmeni „Napredna podešavanja“.
+fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
+    let p = &a.core.prefs;
     let buffer = p.buffer_mb();
     let hw = p.hwdec();
     let hw_i = HWDEC_VALUES.iter().position(|v| *v == hw).unwrap_or(0);
-    let sub_names = sub_size_names();
-    let inames = intro_names();
     let hnames = hwdec_names();
-    let ui_lang_idx = i18n::LANGS.iter().position(|x| *x == p.ui_lang()).unwrap_or(0);
-    let mut out: Vec<(&'static str, String, String, String)> = vec![
-        ("language", tr("Language", "Jezik aplikacije").into(), i18n::LANG_NAMES[ui_lang_idx].into(), tr("Interface language (English or Serbian)", "Jezik korisničkog interfejsa (Engleski ili Srpski)").into()),
-        ("stremio", tr("Stremio account", "Stremio nalog").into(), sv, ss),
-        ("addons", tr("Addons", "Addoni").into(), addons_value, tr("Catalogs, streams and subtitles: add or remove addons", "Katalozi, izvori i titlovi: dodavanje i uklanjanje addona").into()),
-        ("subLangs", tr("Subtitle languages", "Jezici titlova").into(), lang_label(&p.sub_langs()), tr("Only subtitles in these languages are shown in the player", "U plejeru se prikazuju samo titlovi na ovim jezicima").into()),
-        ("autoSubs", tr("Auto-enable subtitles", "Automatski uključi titlove").into(), yes_no(p.auto_subs(), tr("Yes", "Da"), tr("No", "Ne")), tr("Picks the first subtitle matching your language order", "Bira prvi titl po redosledu jezika").into()),
-        ("subSize", tr("Subtitle size", "Veličina titlova").into(), sub_names[p.sub_size().min(sub_names.len() - 1)].into(), tr("Can also be changed in the player (Subtitles → Size)", "Može da se menja i u plejeru (Titlovi → Veličina)").into()),
-        (
-            "autoSubSync",
-            tr("Auto subtitle sync", "Automatska sinhronizacija titla").into(),
-            yes_no(p.auto_sub_sync(), tr("On", "Uključena"), tr("Off", "Isključena")),
-            tr(
-                "Listens to speech in the video and aligns addon subtitles automatically (usually in 10–20 s of speech), then tracks them throughout the episode. Turning off restores original timing.",
-                "Sluša govor u videu i sam poravna titl sa addona (obično za 10–20 s govora), pa ga prati kroz celu epizodu. Isključivanje vraća titl na originalno vreme.",
-            )
-            .into(),
-        ),
-        (
-            "introMode",
-            tr("Skip intro", "Preskakanje uvoda").into(),
-            inames[(p.intro_mode().max(0) as usize).min(inames.len() - 1)].into(),
-            tr(
-                "Series intros are detected from audio (after two watched episodes, then a few seconds into every following episode) and online databases TheIntroDB and IntroDB. Marked in blue on the timeline.",
-                "Uvod serije se prepoznaje iz zvuka (posle dve gledane epizode, pa u svakoj sledećoj par sekundi posle početka) i iz online baza TheIntroDB i IntroDB. Na vremenskoj liniji je označen plavom bojom.",
-            )
-            .into(),
-        ),
-        (
-            "server",
-            tr("Torrent sources", "Torrent izvori").into(),
-            {
+    let g_stream = tr("STREAMING & ENGINE", "STRIMING I ENGINE");
+    let g_video = tr("VIDEO & PERFORMANCE", "VIDEO I PERFORMANSE");
+    let g_storage = tr("INTERFACE & STORAGE", "INTERFEJS I MEMORIJA");
+
+    vec![
+        ItemSpec {
+            key: "server",
+            group: g_stream,
+            icon: "cloud",
+            title: tr("Torrent sources", "Torrent izvori").into(),
+            value: {
                 let u = p.server_url();
                 if u.is_empty() {
                     tr("Built-in engine", "Ugrađeni engine").into()
@@ -179,68 +338,99 @@ fn rows(a: &App, cache: &str) -> Vec<(&'static str, String, String, String)> {
                     u
                 }
             },
-            tr(
-                "Built-in engine works standalone; a Stremio server (e.g. on another PC) is used if configured",
+            summary: tr(
+                "Built-in engine works standalone; a Stremio server (e.g. on another PC) is used if set",
                 "Ugrađeni engine radi sam; Stremio server (npr. na drugom računaru) se koristi ako je zadat",
             )
             .into(),
-        ),
-        (
-            "buffer",
-            tr("Video buffer", "Bafer za video").into(),
-            if buffer <= 0 { format!("{} ({} MB)", tr("Automatic", "Automatski"), auto_buffer_mb()) } else { format!("{buffer} MB") },
-            tr("How much video the player buffers ahead in RAM — more = smoother on slow internet", "Koliko videa plejer drži unapred u memoriji — više = otpornije na spor internet").into(),
-        ),
-        ("quality", tr("Stream quality", "Kvalitet izvora").into(), quality_label(&p.hidden_qualities()), tr("Disabled qualities are hidden from the streams list", "Isključeni kvaliteti se ne prikazuju u listi izvora").into()),
-        (
-            "hwdec",
-            tr("Hardware decoding", "Hardversko dekodiranje").into(),
-            hnames[hw_i].into(),
-            tr(
-                "Decode video on your GPU (lower CPU usage). If video looks wrong, try compatibility mode.",
-                "Video dekodira grafička kartica (manje opterećenje procesora). Ako slika ne radi kako treba, probaj kompatibilni režim.",
+            chevron: false,
+            muted_value: false,
+        },
+        ItemSpec {
+            key: "buffer",
+            group: g_stream,
+            icon: "storage",
+            title: tr("Video buffer", "Bafer za video").into(),
+            value: if buffer <= 0 {
+                format!("{} ({} MB)", tr("Automatic", "Automatski"), auto_buffer_mb())
+            } else {
+                format!("{buffer} MB")
+            },
+            summary: tr(
+                "How much video the player buffers ahead in RAM — more helps on slower connections",
+                "Koliko videa plejer drži unapred u memoriji — više pomaže na sporijem internetu",
             )
             .into(),
-        ),
-        (
-            "ultra",
-            "Ultra performance mode".into(),
-            yes_no(p.ultra_performance(), tr("On", "Uključen"), tr("Off", "Isključen")),
-            tr(
-                "Disables all animations (focus, screen transitions, dialogs, player, scrolling) — for low-end devices",
-                "Isključuje sve animacije (fokus, prelazi ekrana, dijalozi, plejer, skrolovanje) — za slab uređaj",
+            chevron: false,
+            muted_value: false,
+        },
+        ItemSpec {
+            key: "hwdec",
+            group: g_video,
+            icon: "memory",
+            title: tr("Hardware decoding", "Hardversko dekodiranje").into(),
+            value: hnames[hw_i].into(),
+            summary: tr(
+                "Decode video on your GPU (lower CPU usage). If video looks wrong, try compatibility mode",
+                "Video dekodira grafička kartica (manje opterećenje procesora). Ako slika ne valja, probaj kompatibilni režim",
             )
             .into(),
-        ),
-        ("player", tr("Player", "Plejer").into(), if p.external_player() { external_name().into() } else { tr("Built-in", "Ugrađeni").into() }, String::new()),
-        (
-            "notifications",
-            tr("On-screen notifications", "Obaveštenja na ekranu").into(),
-            yes_no(p.notifications(), tr("On", "Uključena"), tr("Off", "Isključena")),
-            tr(
-                "Short status messages like \"Subtitle synced\", \"Resuming from…\", \"Next episode…\". Errors are always shown.",
-                "Kratke poruke kao „Titl ponovo usklađen“, „Nastavljam od…“, „Sledeća epizoda…“. Greške se prikazuju uvek.",
+            chevron: false,
+            muted_value: hw == "no",
+        },
+        ItemSpec {
+            key: "player",
+            group: g_video,
+            icon: "tv",
+            title: tr("Player", "Plejer").into(),
+            value: if p.external_player() { external_name().into() } else { tr("Built-in", "Ugrađeni").into() },
+            summary: tr(
+                "Choose between the built-in libmpv player or an external video player",
+                "Izaberi ugrađeni libmpv plejer ili eksterni video plejer",
             )
             .into(),
-        ),
-    ];
-    if !ANDROID {
-        out.push((
-            "downloads",
-            tr("Downloads folder", "Folder za preuzimanja").into(),
-            a.core.downloads.root().to_string_lossy().to_string(),
-            tr(
-                "Where downloaded series (by season) and movies are saved. Existing downloads stay in the old folder.",
-                "Gde se čuvaju preuzete serije (po sezonama) i filmovi. Već preuzeto ostaje u starom folderu.",
+            chevron: false,
+            muted_value: false,
+        },
+        ItemSpec {
+            key: "ultra",
+            group: g_video,
+            icon: "bolt",
+            title: "Ultra performance mode".into(),
+            value: yes_no(p.ultra_performance(), tr("On", "Uključen"), tr("Off", "Isključen")),
+            summary: tr(
+                "Disables all UI animations (focus, transitions, dialogs, scrolling) — for low-end devices",
+                "Isključuje sve animacije (fokus, prelazi, dijalozi, skrolovanje) — za slabije uređaje",
             )
             .into(),
-        ));
-    }
-    out.push(("cache", tr("Clear cache", "Obriši keš").into(), cache.to_string(), tr("Images and cached addon responses", "Slike i keširani odgovori addona").into()));
-    out.push(("version", tr("Version", "Verzija").into(), env!("CARGO_PKG_VERSION").into(), String::new()));
-    let (upd_val, upd_sum) = crate::ui::update::settings_row(a);
-    out.push(("update", tr("Check for updates", "Proveri ažuriranja").into(), upd_val, upd_sum));
-    out
+            chevron: false,
+            muted_value: !p.ultra_performance(),
+        },
+        ItemSpec {
+            key: "notifications",
+            group: g_storage,
+            icon: "notifications",
+            title: tr("On-screen notifications", "Obaveštenja na ekranu").into(),
+            value: yes_no(p.notifications(), tr("On", "Uključena"), tr("Off", "Isključena")),
+            summary: tr(
+                "Short status messages like \"Subtitle synced\", \"Resuming from…\", \"Next episode…\" (errors always show)",
+                "Kratke poruke kao „Titl usklađen“, „Nastavljam od…“, „Sledeća epizoda…“ (greške se uvek prikazuju)",
+            )
+            .into(),
+            chevron: false,
+            muted_value: !p.notifications(),
+        },
+        ItemSpec {
+            key: "cache",
+            group: g_storage,
+            icon: "delete",
+            title: tr("Clear cache", "Obriši keš").into(),
+            value: cache.to_string(),
+            summary: tr("Cached poster images and addon responses", "Keširane slike postera i odgovori addona").into(),
+            chevron: false,
+            muted_value: true,
+        },
+    ]
 }
 
 fn external_name() -> &'static str {
@@ -255,19 +445,40 @@ fn push(a: &App) {
     let ui = a.ui();
     let g = ui.global::<SettingsState>();
     let s = a.settings.borrow();
+    g.set_advanced(s.advanced);
+    g.set_version_label(format!("Lumo v{}", env!("CARGO_PKG_VERSION")).into());
     g.set_zone(s.zone);
     g.set_current(s.current);
+    g.set_view_seq(s.view_seq);
 }
 
 /// Ponovo gradi redove (vrednosti); položaj i fokus ostaju.
 fn build(a: &App) {
-    let cache = a.settings.borrow().cache.clone();
-    let r = rows(a, &cache);
+    let (adv, cache) = {
+        let s = a.settings.borrow();
+        (s.advanced, s.cache.clone())
+    };
+    let r = if adv { advanced_rows(a, &cache) } else { main_rows(a) };
     {
         let mut s = a.settings.borrow_mut();
+        let mut last_group = "";
         let items: Vec<SettingRow> = r
             .iter()
-            .map(|(k, t, v, sm)| SettingRow { key: (*k).into(), title: t.as_str().into(), value: v.as_str().into(), summary: sm.as_str().into() })
+            .map(|it| {
+                let show_group = it.group != last_group;
+                last_group = it.group;
+                SettingRow {
+                    key: it.key.into(),
+                    group: it.group.into(),
+                    show_group,
+                    icon: it.icon.into(),
+                    title: it.title.as_str().into(),
+                    value: it.value.as_str().into(),
+                    summary: it.summary.as_str().into(),
+                    chevron: it.chevron,
+                    muted_value: it.muted_value,
+                }
+            })
             .collect();
         if s.model.row_count() == items.len() {
             for (i, it) in items.into_iter().enumerate() {
@@ -278,7 +489,7 @@ fn build(a: &App) {
         } else {
             s.model.set_vec(items);
         }
-        s.keys = r.iter().map(|x| x.0).collect();
+        s.keys = r.iter().map(|x| x.key).collect();
         let n = s.keys.len() as i32;
         s.current = s.current.clamp(0, (n - 1).max(0));
     }
@@ -299,10 +510,45 @@ fn refresh_cache_size() {
 pub fn open(a: &App) {
     {
         let mut s = a.settings.borrow_mut();
+        s.advanced = false;
+        s.main_current = 0;
         s.zone = 1;
         s.current = 0;
+        s.view_seq += 1;
     }
     a.push(Page::Settings);
+    build(a);
+    refresh_cache_size();
+}
+
+/// Povratak iz podmenija „Napredna podešavanja“ nazad u glavna podešavanja.
+pub fn back(a: &App) -> bool {
+    let was_adv = {
+        let mut s = a.settings.borrow_mut();
+        if !s.advanced {
+            return false;
+        }
+        s.advanced = false;
+        s.zone = 1;
+        s.current = s.main_current;
+        s.view_seq += 1;
+        true
+    };
+    if was_adv {
+        build(a);
+    }
+    was_adv
+}
+
+fn open_advanced(a: &App) {
+    {
+        let mut s = a.settings.borrow_mut();
+        s.main_current = s.current;
+        s.advanced = true;
+        s.zone = 1;
+        s.current = 0;
+        s.view_seq += 1;
+    }
     build(a);
     refresh_cache_size();
 }
@@ -434,6 +680,7 @@ fn activate(a: &App, key: &str) {
         }
         "cache" => clear_cache(a),
         "downloads" => downloads_dialog(a),
+        "advanced" => open_advanced(a),
         "update" => crate::ui::update::manual_check(a),
         _ => {}
     }

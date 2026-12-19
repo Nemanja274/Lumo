@@ -65,9 +65,14 @@ export struct Episode {
 
 export struct SettingRow {
     key: string,
+    group: string,
+    show-group: bool,
+    icon: string,
     title: string,
     value: string,
     summary: string,
+    chevron: bool,
+    muted-value: bool,
 }
 
 export struct AddonRow {
