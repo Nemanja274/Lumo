@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_downloads">Preuzimanja</string>
+    <string name="download_default_title">Preuzimanje</string>
+    <string name="torrent_external_playing">Torrent se pušta u eksternom plejeru</string>
+</resources>

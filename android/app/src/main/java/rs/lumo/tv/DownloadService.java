@@ -21,7 +21,7 @@ public class DownloadService extends Service {
     private static final int NOTIFICATION_ID = 42;
 
     private static volatile boolean running;
-    private static String title = "Preuzimanje";
+    private static String title = null;
     private static String text = "";
     private static int pct = -1;
     private static int active;
@@ -55,15 +55,16 @@ public class DownloadService extends Service {
     private static Notification build(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm != null) {
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "Preuzimanja", NotificationManager.IMPORTANCE_LOW));
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID, c.getString(R.string.channel_downloads), NotificationManager.IMPORTANCE_LOW));
         }
         Intent open = new Intent(c, LumoActivity.class)
             .putExtra(LumoActivity.EXTRA_OPEN, "downloads")
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String shownTitle = (title != null && !title.isEmpty()) ? title : c.getString(R.string.download_default_title);
         Notification.Builder b = new Notification.Builder(c, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_download)
-            .setContentTitle(title)
+            .setContentTitle(shownTitle)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

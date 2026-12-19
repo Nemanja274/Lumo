@@ -68,7 +68,7 @@ public class TorrentService extends Service {
         Notification n = new Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("Lumo")
-            .setContentText("Torrent se pušta u eksternom plejeru")
+            .setContentText(getString(R.string.torrent_external_playing))
             .setOngoing(true)
             .build();
         if (Build.VERSION.SDK_INT >= 29) {

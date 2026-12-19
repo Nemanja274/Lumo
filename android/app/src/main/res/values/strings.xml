@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Lumo</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="download_default_title">Download</string>
+    <string name="torrent_external_playing">Streaming torrent in external player</string>
 </resources>
