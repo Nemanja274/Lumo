@@ -74,12 +74,12 @@ public class UpdateFileProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        if (mode == null || !"r".equals(mode)) {
-            throw new SecurityException("Dozvoljeno je samo čitanje.");
+        if (mode == null || !mode.startsWith("r") || mode.contains("w")) {
+            throw new SecurityException("Read-only access allowed.");
         }
         File f = resolveApk(uri);
         if (f == null) {
-            throw new FileNotFoundException("APK fajl za ažuriranje nije pronađen.");
+            throw new FileNotFoundException("Update APK file not found.");
         }
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
     }

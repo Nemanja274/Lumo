@@ -16,17 +16,37 @@ use std::sync::Mutex;
 /// Stranica koju treba otvoriti po pokretanju (dodir na obaveštenje o preuzimanju).
 static PENDING_OPEN: Mutex<Option<String>> = Mutex::new(None);
 
+/// Aktivna AndroidApp referenca: u android-activity 0.6+ `ndk_context::android_context().context()`
+/// vraća `Application`, dok metode `LumoActivity` traže pravu `Activity` instancu (`app.activity_as_ptr()`).
+static ANDROID_APP: Mutex<Option<AndroidApp>> = Mutex::new(None);
+
+fn current_app() -> Option<AndroidApp> {
+    ANDROID_APP.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 fn vm() -> Option<JavaVM> {
-    let ctx = ndk_context::android_context();
-    unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()
+    let ptr = current_app()
+        .map(|a| a.vm_as_ptr())
+        .filter(|p| !p.is_null())
+        .unwrap_or_else(|| ndk_context::android_context().vm());
+    if ptr.is_null() {
+        return None;
+    }
+    unsafe { JavaVM::from_raw(ptr.cast()) }.ok()
 }
 
 /// Poziv statičke metode klase LumoActivity; prvi argument je sama aktivnost.
 fn call<R>(f: impl FnOnce(&mut JNIEnv, &JClass, &JObject) -> jni::errors::Result<R>) -> Option<R> {
-    let vm = vm()?;
+    let app = current_app()?;
+    let act_ptr = app.activity_as_ptr();
+    let vm_ptr = app.vm_as_ptr();
+    if act_ptr.is_null() || vm_ptr.is_null() {
+        return None;
+    }
+    let vm = unsafe { JavaVM::from_raw(vm_ptr.cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
-    // globalna referenca koju drži android-activity (ne briše se ovde)
-    let act = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
+    // globalna referenca na LumoActivity koju drži `app` (ne briše se ovde; `app` živi tokom celog poziva)
+    let act = unsafe { JObject::from_raw(act_ptr.cast()) };
     let r = env.get_object_class(&act).and_then(|cls| f(&mut env, &cls, &act));
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_describe();
@@ -185,7 +205,13 @@ pub fn ensure_ffmpeg_vm() {
     INIT.call_once(|| unsafe {
         let Ok(lib) = libloading::Library::new("libavcodec.so") else { return };
         if let Ok(f) = lib.get::<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>(b"av_jni_set_java_vm\0") {
-            f(ndk_context::android_context().vm(), std::ptr::null_mut());
+            let vm_ptr = current_app()
+                .map(|a| a.vm_as_ptr())
+                .filter(|p| !p.is_null())
+                .unwrap_or_else(|| ndk_context::android_context().vm());
+            if !vm_ptr.is_null() {
+                f(vm_ptr, std::ptr::null_mut());
+            }
         }
         // ostaje učitana do kraja (libmpv koristi istu)
         std::mem::forget(lib);
@@ -280,8 +306,17 @@ fn unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#10;", "\n").replace("&amp;", "&")
 }
 
+struct AppGuard;
+impl Drop for AppGuard {
+    fn drop(&mut self) {
+        *ANDROID_APP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 /// Ulaz iz `android_main` (lib.rs).
 pub fn main(app: AndroidApp) {
+    *ANDROID_APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(app.clone());
+    let _app_guard = AppGuard;
     // nit interfejsa ostaje vezana za JVM (pozivi aktivnosti bez stalnog kačenja/otkačivanja)
     if let Some(vm) = vm() {
         let _ = vm.attach_current_thread_permanently();

@@ -194,11 +194,16 @@ export component DialogView inherits FocusScope {
                 font-weight: 700;
                 wrap: word-wrap;
             }
-            if Dialog.message != "": Text {
-                text: Dialog.message;
-                color: Theme.text2;
-                font-size: Theme.sp(15);
-                wrap: word-wrap;
+            if Dialog.message != "": Flickable {
+                height: min(msg-txt.preferred-height, root.win-h * 0.50);
+                content-height: msg-txt.preferred-height;
+                msg-txt := Text {
+                    width: parent.width;
+                    text: Dialog.message;
+                    color: Theme.text2;
+                    font-size: Theme.sp(15);
+                    wrap: word-wrap;
+                }
             }
             // lista opcija (meni, izbor, kućice)
             if Dialog.kind == 1 || Dialog.kind == 2: list := Flickable {

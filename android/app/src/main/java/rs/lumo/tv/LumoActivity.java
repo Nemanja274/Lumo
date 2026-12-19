@@ -13,7 +13,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -22,6 +24,9 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
 import java.io.File;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Jedina aktivnost aplikacije. Ceo interfejs (Slint) i plejer (libmpv) su u Rust biblioteci
@@ -138,29 +143,69 @@ public class LumoActivity extends NativeActivity {
         };
     }
 
-    /** Link u pregledaču ili aplikaciji koja ga otvara (YouTube, torrent klijent…). */
-    public static boolean openUrl(Activity a, String url) {
-        try {
-            a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            return true;
-        } catch (ActivityNotFoundException | SecurityException e) {
-            return false;
+    private interface IntAction {
+        int run();
+    }
+
+    private static int runOnMainInt(final Activity a, final IntAction action, int fallback) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            try {
+                return action.run();
+            } catch (Throwable t) {
+                Log.e("Lumo", "UI action failed", t);
+                return fallback;
+            }
         }
+        final AtomicInteger result = new AtomicInteger(fallback);
+        final CountDownLatch latch = new CountDownLatch(1);
+        a.runOnUiThread(() -> {
+            try {
+                result.set(action.run());
+            } catch (Throwable t) {
+                Log.e("Lumo", "UI action failed", t);
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return result.get();
+    }
+
+    /** Link u pregledaču ili aplikaciji koja ga otvara (YouTube, torrent klijent…). */
+    public static boolean openUrl(final Activity a, final String url) {
+        return runOnMainInt(a, () -> {
+            Uri uri = Uri.parse(url);
+            Intent i = new Intent(Intent.ACTION_VIEW, uri)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                a.startActivity(i);
+                return 1;
+            } catch (ActivityNotFoundException e) {
+                Intent fallback = new Intent(Intent.ACTION_VIEW, uri)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                a.startActivity(fallback);
+                return 1;
+            }
+        }, 0) == 1;
     }
 
     /** Eksterni plejer (VLC, Just Player, MX…): naslov i HTTP zaglavlja kao dodaci. */
-    public static boolean openVideo(Activity a, String url, String title, String[] headers) {
-        try {
+    public static boolean openVideo(final Activity a, final String url, final String title, final String[] headers) {
+        return runOnMainInt(a, () -> {
             Uri uri = url.startsWith("/") ? Uri.fromFile(new File(url)) : Uri.parse(url);
             Intent i = new Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, "video/*")
-                .putExtra("title", title);
+                .putExtra("title", title)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             if (headers != null && headers.length > 0) i.putExtra("headers", headers);
             a.startActivity(i);
-            return true;
-        } catch (ActivityNotFoundException | SecurityException | android.os.FileUriExposedException e) {
-            return false;
-        }
+            return 1;
+        }, 0) == 1;
     }
 
     private static boolean isTv(Context c) {
@@ -240,17 +285,21 @@ public class LumoActivity extends NativeActivity {
      * Pokreće sistemski instalater za preuzeti APK iz cache/update/.
      * Vraća: 1 = instalater pokrenut, 2 = otvorena podešavanja dozvole za nepoznate izvore, 0 = greška.
      */
-    public static int installApk(Activity a, String path) {
-        try {
-            File f = new File(path);
-            if (!f.isFile()) return 0;
+    public static int installApk(final Activity a, final String path) {
+        final File f = new File(path);
+        if (!f.isFile()) return 0;
+        return runOnMainInt(a, () -> {
             if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-                Intent perm = new Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + a.getPackageName())
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                a.startActivity(perm);
-                return 2;
+                try {
+                    Intent perm = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + a.getPackageName())
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    a.startActivity(perm);
+                    return 2;
+                } catch (Throwable ignored) {
+                    // Neki Android TV uređaji nemaju ovaj ekran podešavanja — probaj direktno instalater
+                }
             }
             Uri uri = Build.VERSION.SDK_INT >= 24
                 ? new Uri.Builder()
@@ -259,13 +308,21 @@ public class LumoActivity extends NativeActivity {
                     .appendPath(f.getName())
                     .build()
                 : Uri.fromFile(f);
-            Intent i = new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            a.startActivity(i);
-            return 1;
-        } catch (ActivityNotFoundException | SecurityException e) {
-            return 0;
-        }
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                a.startActivity(i);
+                return 1;
+            } catch (ActivityNotFoundException e) {
+                @SuppressWarnings("deprecation")
+                Intent i = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                    .setData(uri)
+                    .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                a.startActivity(i);
+                return 1;
+            }
+        }, 0);
     }
 }

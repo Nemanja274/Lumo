@@ -220,7 +220,7 @@ pub fn startup_check(a: &App) {
 
 /// Ručna provera ažuriranja (iz Podešavanja, skroz dole).
 pub fn manual_check(a: &App) {
-    let existing = {
+    {
         let u = a.update.borrow();
         match &u.status {
             Status::Checking => {
@@ -236,13 +236,8 @@ pub fn manual_check(a: &App) {
                 a.toast(tr("Update installation is already in progress…", "Instalacija ažuriranja je u toku…"));
                 return;
             }
-            Status::Available => u.release.clone(),
-            _ => None,
+            _ => {}
         }
-    };
-    if let Some(rel) = existing {
-        show_update_dialog(a, rel);
-        return;
     }
 
     if !update::is_configured() {
@@ -429,9 +424,7 @@ fn show_update_dialog(_a: &App, rel: ReleaseInfo) {
         let url = rel.html_url.clone();
         buttons.push((
             "GitHub".into(),
-            Some(Box::new(move || {
-                crate::ui::playback::open_url(&url);
-            }) as Action),
+            Some(Box::new(move || open_release_url(&url)) as Action),
         ));
     }
     if rel.asset_url.is_some() {
@@ -448,13 +441,17 @@ fn show_update_dialog(_a: &App, rel: ReleaseInfo) {
         buttons.pop();
         buttons.push((
             tr("Open GitHub", "Otvori GitHub").into(),
-            Some(Box::new(move || {
-                crate::ui::playback::open_url(&url);
-            }) as Action),
+            Some(Box::new(move || open_release_url(&url)) as Action),
         ));
     }
 
     dialogs::message_buttons(&format!("{} · v{}", tr("Update", "Ažuriranje"), rel.version), &msg, buttons);
+}
+
+fn open_release_url(url: &str) {
+    if !crate::ui::playback::open_url(url) {
+        app().toast(&format!("{}: {url}", tr("Could not open browser", "Nije moguće otvoriti pregledač")));
+    }
 }
 
 fn start_download_and_install(a: &App, rel: ReleaseInfo) {
@@ -598,9 +595,7 @@ fn handle_install_outcome(a: &App, outcome: InstallOutcome, rel: ReleaseInfo) {
                 let url = rel.html_url.clone();
                 btns.push((
                     tr("Open GitHub", "Otvori GitHub").into(),
-                    Some(Box::new(move || {
-                        crate::ui::playback::open_url(&url);
-                    }) as Action),
+                    Some(Box::new(move || open_release_url(&url)) as Action),
                 ));
             }
             dialogs::message_buttons(tr("Update failed", "Ažuriranje nije uspelo"), &err, btns);
