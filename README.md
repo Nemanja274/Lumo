@@ -1,101 +1,78 @@
-# Lumo 2.0
+# Lumo
 
-Stremio addon klijent (filmovi i serije, torrent strim, titlovi sa auto-sinhronizacijom,
-preskakanje uvoda, Moja lista, kalendar epizoda, preuzimanja, Stremio nalog) — prepisan u Rust.
-Jedan kod za Windows, Linux (CachyOS) i Android (telefon, TV, projektor).
+A clean, lightweight media player for movies and TV shows powered by Stremio addons — built for Windows, Linux, and Android (phones, Android TV, and projectors).
 
-- Interfejs: Slint (na računaru femtovg/OpenGL, na Androidu Skia/OpenGL ES)
-- Plejer: libmpv (render API, video ispod interfejsa), hardversko dekodiranje
-- Jezgro (`core/`): addoni, Stremio sinhronizacija, biblioteka, titlovi, auto-sinhronizacija,
-  prepoznavanje uvoda, torrent engine (librqbit) i lokalni server, preuzimanja, automatsko
-  ažuriranje putem GitHub Releases
-- Podaci su u istim fajlovima kao u verziji 1.x (prelazak bez gubitka podešavanja i liste)
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="Lumo Home Screen" width="880">
+</p>
 
-## Instalacija
+## About Lumo
 
-Gotove instalacije za Windows, CachyOS / Linux i Android dostupne su na
-[GitHub Releases](https://github.com/Nemanja274/Lumo/releases). Aplikacija sama proverava novije
-verzije pri pokretanju (uz ručnu proveru na dnu Podešavanja).
+Lumo puts your Stremio addons, watchlist, watch history, subtitles, and playback in one fast, distraction-free app. Sign in with your Stremio account to sync your library and addons across devices, or just add the addons you like and start watching right away.
 
-### Windows 10/11 (64-bit)
+<p align="center">
+  <img src="docs/screenshots/detail.png" alt="Movie & Series Details" width="435">
+  <img src="docs/screenshots/settings.png" alt="Settings & Privacy" width="435">
+</p>
 
-`Lumo-2.0.0-Setup.exe` — instalira za tvog korisnika (bez administratora) u
-`%LOCALAPPDATA%\Programs\Lumo`, pravi prečice i tokom instalacije preuzima `libmpv-2.dll`
-(mpv za Windows, shinchiro build). Ako se libmpv ne preuzme (nema interneta), kasnije:
-Start meni → Lumo → Preuzmi libmpv. Verzija 1.x (Python) u istom folderu se zamenjuje;
-podešavanja i biblioteka (`%APPDATA%\Lumo`) ostaju.
+## What it can do
 
-### CachyOS / Arch Linux
+- **Stremio addons & account sync** — Connect your Stremio account to bring over your addons, library, and watch progress automatically, or manage addons locally without an account.
+- **Play right away** — Stream torrents or direct HTTPS/Debrid links directly in the built-in player with smooth seeking and smart buffering. If you prefer, you can also hand off playback to an external player (like mpv, VLC, or Just Player) or a local Stremio server.
+- **Subtitles that actually stay in sync** — Choose your preferred subtitle languages and let Lumo pick them automatically. If an addon subtitle is slightly early or late, auto-sync listens to the dialogue and lines it up for you on the fly — even across intros and episode breaks.
+- **Skip intros** — Detects TV show intros so you can skip them with one click or automatically.
+- **Stay on top of your shows** — Continue Watching, My List, a Release Calendar for upcoming episodes, and offline Downloads for watching without internet.
+- **Privacy built in** — Privacy mode is turned on by default: it encrypts DNS lookups, hides your device/app fingerprint, and disables torrent seeding, UPnP, and local network discovery. If you want to hide your IP address and location too, you can route Lumo through a SOCKS5 or HTTP proxy (with UDP/DHT leaks blocked) or turn on direct P2P blocking for Debrid/HTTPS-only streaming.
+- **Smooth even on older devices** — Designed to feel snappy on desktops, phones, Android TVs, and budget projectors (including 32-bit Android boxes), with full remote-control navigation and an Ultra Performance Mode that turns off UI animations on lower-end hardware.
+- **English & Serbian UI** — Switch the interface language anytime from Settings.
 
-```bash
-tar xzf lumo-2.0.0-linux-x86_64.tar.gz
-cd lumo-2.0.0-linux-x86_64
-./install.sh            # za tvog korisnika (~/.local/bin/lumo + prečica u meniju)
-# ili, za sve korisnike:  makepkg -si
-```
+## Installation
 
-Skripta instalira `mpv` (pacman) ako ga nema i bira verziju programa za procesor:
-`x86-64-v3` (AVX2, kao CachyOS optimizovani paketi) ili osnovnu `x86-64`. Stara Python verzija
-(`~/.local/share/lumo-app`) se uklanja; podaci (`~/.config/lumo`) ostaju.
+Download the latest release from **[GitHub Releases](https://github.com/Nemanja274/Lumo/releases/latest)**.
 
-### Android
+### Windows (10 / 11, 64-bit)
 
-Vidi [android/README.md](android/README.md): `cd android && ./build.sh` pravi APK za 64-bitne
-(arm64-v8a) i 32-bitne (armeabi-v7a) uređaje.
+1. Download **`Lumo-x.y.z-Setup.exe`** from the latest release and run it.
+2. No administrator rights needed — Lumo installs for your user and automatically sets up everything needed for video playback.
+3. Upgrading keeps all of your settings, addons, and library untouched.
 
-## Brzina i memorija (2.0 prema 1.7.1)
+### Android (Phone, Android TV & Projectors)
 
-Ista mašina, isti podaci i addon, prozor 1100×640, Linux (Xvfb, crtanje procesorom — bez grafičke
-karte; na pravom računaru apsolutni brojevi za RAM zavise od grafičkog drajvera):
+Download the APK that matches your device from the latest release:
 
-|                                   | 1.7.1 (Python/Qt)        | 2.0 (Rust/Slint)      |
-|-----------------------------------|--------------------------|-----------------------|
-| prozor se pojavi                  | 0,46–0,68 s              | 0,13–0,24 s           |
-| procesor do učitane početne       | 0,9–1,1 s                | 0,4–0,5 s             |
-| RAM (PSS), početna                | ~307 MB                  | ~167 MB               |
-| RAM posle pregledanja redova      | ~316 MB                  | ~176 MB               |
-| procesor u mirovanju              | 0 %                      | 0 %                   |
-| veličina programa                 | ~470 MB (Python + paketi)| 25 MB (jedan fajl)    |
+- **`Lumo-x.y.z-arm64-v8a.apk`** — most modern phones, tablets, and 64-bit Android TVs/boxes
+- **`Lumo-x.y.z-armeabi-v7a.apk`** — older 32-bit TV boxes and projectors
+- **`Lumo-x.y.z-universal.apk`** — works on both if you aren't sure
 
-Po uređaju:
+Open the APK on your device to install (allow installing apps from unknown sources if Android asks).
 
-- **Windows**: jedan `lumo.exe` bez dodatnih biblioteka (osim libmpv), DPI po monitoru, "segment
-  heap" (manje RAM-a), video preko libmpv (hardversko dekodiranje).
-- **CachyOS / Linux**: posebna verzija za x86-64-v3 (AVX2), manje malloc arena (manje RAM-a),
-  Wayland app_id (ikona u traci), libmpv iz sistema.
-- **Android telefon / TV / projektor**: Skia preko OpenGL ES (GPU), MediaCodec dekodiranje,
-  `profile=fast` za slabije čipove, bafer prema RAM-u, poseban APK za 32-bitne uređaje,
-  nekompresovane biblioteke u APK-u (brže pokretanje, manje mesta).
+### Linux (Arch / CachyOS & others)
 
-## Kad nešto ne radi
-
-Pokreni Lumo sa uključenim dnevnikom, ponovi problem i pošalji fajl `lumo.log`:
-
-- Linux: `LUMO_DEBUG=1 lumo` → `~/.cache/lumo/lumo.log`
-- Windows (PowerShell): `$env:LUMO_DEBUG=1; & "$env:LOCALAPPDATA\Programs\Lumo\lumo.exe"` →
-  `%LOCALAPPDATA%\Lumo\cache\lumo.log`
-
-## Pravljenje iz izvornog koda
+Make sure `mpv` is installed, then either install the package from Releases or build it from source:
 
 ```bash
-cargo build --release -p lumo                       # Linux
-RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release -p lumo   # Linux, AVX2
-# Windows sa Linuxa (mingw-w64 + nsis):
-rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu -p lumo
-cd windows && makensis -DVERSION=2.0.0 -DSRC=../target/x86_64-pc-windows-gnu/release lumo.nsi
-cargo test -p lumo-core --lib                       # testovi jezgra
+# Arch / CachyOS package
+cd linux && makepkg -si
+
+# Or build directly with Cargo
+cargo build --release -p lumo
 ```
 
-## Struktura
+For building Android APKs from source, see [android/README.md](android/README.md).
 
-- `core/` — jezgro bez interfejsa (`lumo-core`)
-- `app/` — interfejs (`app/ui/*.slint`), plejer (`app/src/player`), stranice (`app/src/ui`),
-  Android deo (`app/src/android.rs`)
-- `android/` — Gradle projekat (LumoActivity, servisi, libmpv paket)
-- `windows/` — NSIS instalacija i preuzimanje libmpv-a
-- `linux/` — install.sh, PKGBUILD, prečica i ikona
-- `vendor/` — zakrpljeni librqbit (klizni prozor delova za brže skokove u torrentu) i njegov
-  UDP tracker klijent (radi i na sistemu bez IPv6)
+## Updating
 
-Licenca: GPL-3.0-or-later.
+Lumo checks GitHub Releases automatically whenever you open the app. When a new version is available, a small notification appears in the bottom-right corner — click it to download and install the update, or close it if you'd rather update later.
+
+You can also check manually anytime at the bottom of **Settings → Check for updates**.
+
+## Reporting a Bug
+
+If something goes wrong, run Lumo with logging enabled, reproduce the issue, and attach `lumo.log` to a GitHub issue:
+
+- **Windows (PowerShell):** `$env:LUMO_DEBUG=1; & "$env:LOCALAPPDATA\Programs\Lumo\lumo.exe"` → `%LOCALAPPDATA%\Lumo\cache\lumo.log`
+- **Linux:** `LUMO_DEBUG=1 lumo` → `~/.cache/lumo/lumo.log`
+
+## License
+
+GPL-3.0-or-later

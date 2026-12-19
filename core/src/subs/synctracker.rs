@@ -58,6 +58,22 @@ const SCALE_EARLY_CHECKS: i64 = 4;
 const SCALE_REFINE_CHECKS: i64 = 12;
 const SCALE_WINDOW_S: i64 = 240;
 const SCALE_MIN_S: i64 = 90;
+// zaštita od špice (uvodne pesme / muzike bez titla) i lažnih velikih pomaka (±60 s)
+const INTRO_PAD_F: i64 = 100; // ±2 s oko poznatog uvoda
+const LARGE_OFF_MS: i64 = 8_000;
+const VERIFY_MIN_FRAMES: usize = 30 * 50;
+const VERIFY_REJECT_FRAMES: usize = 35 * 50;
+const VERIFY_WIN_F: i64 = 150 * 50;
+const VERIFY_COOLDOWN_BLK: i64 = 5;
+const BLK_MASK_CAP: f64 = 5.5;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verify {
+    Confirmed,
+    NeedMoreAudio,
+    Rejected,
+    Cooldown,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -97,6 +113,8 @@ pub struct Published {
 pub struct SyncTracker {
     starts: Arc<Vec<i64>>,
     ends: Arc<Vec<i64>>,
+    speech_starts: Vec<i64>,
+    speech_ends: Vec<i64>,
     shared: Arc<RwLock<Published>>,
     segs: Vec<Seg>,
     pub offset_ms: i64,
@@ -137,6 +155,9 @@ pub struct SyncTracker {
     next_scale_tick: i64,
     lead_best: usize,
     lead_value: f64,
+    /// Opseg uvodne špice u okvirima [lo, hi) (sa ±2 s rezerve) koji se preskače pri poravnanju.
+    intro_range_f: Option<(i64, i64)>,
+    last_verify_blk: i64,
 }
 
 fn seg_at_f(l: &[Seg], f: i64) -> Option<Seg> {
@@ -216,11 +237,19 @@ pub fn active_at(segs: &[Seg], starts: &[i64], ends: &[i64], now_ms: i64, sub_of
 
 impl SyncTracker {
     pub fn new(starts: Vec<i64>, ends: Vec<i64>) -> SyncTracker {
+        let speech_starts = starts.clone();
+        let speech_ends = ends.clone();
+        Self::new_with_speech(starts, ends, speech_starts, speech_ends)
+    }
+
+    pub fn new_with_speech(starts: Vec<i64>, ends: Vec<i64>, speech_starts: Vec<i64>, speech_ends: Vec<i64>) -> SyncTracker {
         let k = DP_RANGE_MS / F;
         let dim = (2 * k + 1) as usize;
         let mut t = SyncTracker {
             starts: Arc::new(starts),
             ends: Arc::new(ends),
+            speech_starts,
+            speech_ends,
             shared: Arc::new(RwLock::new(Published { scale: 1.0, ..Default::default() })),
             segs: vec![],
             offset_ms: 0,
@@ -260,10 +289,78 @@ impl SyncTracker {
             next_scale_tick: 0,
             lead_best: 0,
             lead_value: 0.0,
+            intro_range_f: None,
+            last_verify_blk: -VERIFY_COOLDOWN_BLK,
         };
         t.build_masks(1.0);
         t.set_prior();
         t
+    }
+
+    /// Postavlja opseg uvodne špice (ms): blokovi unutar uvoda se preskaču da pesma/muzika ne bi
+    /// odvukla auto-sinhronizaciju na ±60 s. Ako su neki blokovi iz uvoda već obrađeni, lanac se
+    /// čisti i ponovo izračunava bez špice. Vraća true ako je stanje očišćeno.
+    pub fn set_intro_range(&mut self, range_ms: Option<(i64, i64)>) -> bool {
+        let next = range_ms.and_then(|(a, b)| {
+            if b > a {
+                Some(((a / F - INTRO_PAD_F).max(0), b / F + INTRO_PAD_F))
+            } else {
+                None
+            }
+        });
+        if next == self.intro_range_f {
+            return false;
+        }
+        self.intro_range_f = next;
+        let Some((lo, hi)) = next else {
+            return false;
+        };
+        if self.restored {
+            return false;
+        }
+        let overlaps_chain = self.c_blocks.iter().any(|&b| b * BLOCK < hi && (b + 1) * BLOCK > lo);
+        let overlaps_pieces = self.pieces.iter().any(|p| p.lo < hi && p.hi > lo);
+        if overlaps_chain || overlaps_pieces {
+            self.segs.clear();
+            self.pieces.clear();
+            self.c_blocks.clear();
+            self.c_stay.clear();
+            self.c_from.clear();
+            self.path.clear();
+            self.done.clear();
+            self.fit.clear();
+            self.far_sw.clear();
+            self.offset_ms = 0;
+            self.locked = false;
+            self.confident = false;
+            self.ever_conf = false;
+            self.has_last_off = false;
+            self.fb = -1;
+            self.gap = 0;
+            self.end = -1;
+            self.last_verify_blk = -VERIFY_COOLDOWN_BLK;
+            self.set_prior();
+            self.publish_shared();
+            return true;
+        }
+        false
+    }
+
+    fn in_intro(&self, b0: i64, b1: i64) -> bool {
+        self.intro_range_f.is_some_and(|(lo, hi)| b0 < hi && b1 > lo)
+    }
+
+    /// Kopija vremenske linije govora sa maskiranim okvirom uvodne špice (NaN).
+    fn copy_masked(&self, tl: &SpeechTimeline, sf: i64, to: i64) -> Vec<f32> {
+        let mut ssp = tl.copy(sf, to);
+        if let Some((lo, hi)) = self.intro_range_f {
+            let a = (lo - sf).max(0) as usize;
+            let b = (hi - sf).clamp(0, ssp.len() as i64) as usize;
+            for v in &mut ssp[a..b] {
+                *v = f32::NAN;
+            }
+        }
+        ssp
     }
 
     /// Stanje za glavnu nit (prikaz): deli se bez zaključavanja trackera.
@@ -329,12 +426,12 @@ impl SyncTracker {
     /// Natpisi u okvirima (za dati odnos brzina): spojeni intervali govora + počeci.
     fn build_masks(&mut self, sc: f64) {
         let (mut ia, mut ib): (Vec<i64>, Vec<i64>) = (vec![], vec![]);
-        let mut sf = vec![0i64; self.starts.len()];
-        for i in 0..self.starts.len() {
+        let mut sf = vec![0i64; self.speech_starts.len()];
+        for i in 0..self.speech_starts.len() {
             let (s, e1) = if sc == 1.0 {
-                (self.starts[i], self.ends[i])
+                (self.speech_starts[i], self.speech_ends[i])
             } else {
-                ((self.starts[i] as f64 * sc) as i64, (self.ends[i] as f64 * sc) as i64)
+                ((self.speech_starts[i] as f64 * sc) as i64, (self.speech_ends[i] as f64 * sc) as i64)
             };
             sf[i] = s.div_euclid(F);
             let len = (e1 - s).max(0);
@@ -366,7 +463,7 @@ impl SyncTracker {
         let k = self.k;
         let c0 = (b0 - DP_CTX).max(0);
         let c1 = b1 + DP_FUT;
-        let e = tl.copy(c0, c1);
+        let e = self.copy_masked(tl, c0, c1);
         let valid: Vec<bool> = e.iter().map(|v| !v.is_nan()).collect();
         let Some(x) = subsync::features(&e, &valid) else { return false };
         let on = subsync::onsets(&x, &valid);
@@ -393,6 +490,10 @@ impl SyncTracker {
             }
             lo += 1;
         }
+        // Jedan glasan 2s blok (npr. početak špice / zvučni efekat) ne sme sam da prevagne prag.
+        for v in &mut self.blk {
+            *v = v.clamp(-BLK_MASK_CAP, BLK_MASK_CAP);
+        }
         // Početak govora tačno na početku natpisa (ograničeno — jedan glasan početak ne odlučuje sam).
         let mut si = lower_bound(&self.start_f, b0 - k);
         while si < self.start_f.len() && self.start_f[si] < b1 + k {
@@ -416,7 +517,7 @@ impl SyncTracker {
     // ------------------------------------------------------------------ putanja
 
     /// Jedan blok: V'(d) = dokaz(d) + max(V(d), max V − cena skoka).
-    fn step(&mut self, b: i64) {
+    fn step(&mut self, b: i64, tl: &SpeechTimeline) {
         let dim = self.dim;
         let m = argmax(&self.v);
         let vm = self.v[m];
@@ -440,7 +541,38 @@ impl SyncTracker {
         self.c_from.push(m);
         self.done.insert(b);
         self.nblk += 1;
-        self.choose_end();
+        self.choose_end(tl, b);
+    }
+
+    /// Unakrsna provera velikog pomaka (> ±8 s) na prozoru bez špice: obe polovine govora moraju
+    /// nezavisno da potvrde isti pomak (štiti od lažnih ±60 s zaključavanja tokom pevane špice).
+    fn verify_large_offset(&mut self, tl: &SpeechTimeline, to_f: i64, cand_off_ms: i64) -> Verify {
+        if self.nblk - self.last_verify_blk < VERIFY_COOLDOWN_BLK {
+            return Verify::Cooldown;
+        }
+        let sf = (to_f - VERIFY_WIN_F).max(0);
+        let ssp = self.copy_masked(tl, sf, to_f);
+        let valid_n = ssp.iter().filter(|v| !v.is_nan()).count();
+        if valid_n < VERIFY_MIN_FRAMES {
+            return Verify::NeedMoreAudio;
+        }
+        self.last_verify_blk = self.nblk;
+        let Some(sr) = subsync::solve(&ssp, sf, &self.speech_starts, &self.speech_ends, DP_RANGE_MS, &[self.scale], 25 * 50) else {
+            return if valid_n >= VERIFY_REJECT_FRAMES { Verify::Rejected } else { Verify::NeedMoreAudio };
+        };
+        let agrees = (sr.offset_ms - cand_off_ms).abs() <= 800 && sr.confident();
+        let sup = if agrees {
+            subsync::support(&ssp, sf, &self.speech_starts, &self.speech_ends, sr.offset_ms, self.scale, DP_RANGE_MS)
+        } else {
+            0.0
+        };
+        if agrees && sup >= subsync::MIN_SUPPORT {
+            Verify::Confirmed
+        } else if valid_n >= VERIFY_REJECT_FRAMES {
+            Verify::Rejected
+        } else {
+            Verify::NeedMoreAudio
+        }
     }
 
     /// Najbolji pomak (lead_best) i koliko vodi ispred najboljeg drugog, dalje od ±1 s (lead_value).
@@ -470,21 +602,47 @@ impl SyncTracker {
     }
 
     /// Zaključavanje i kraj putanje (pomak koji važi na frontu) posle svakog bloka.
-    fn choose_end(&mut self) {
+    fn choose_end(&mut self, tl: &SpeechTimeline, b: i64) {
         self.lead();
         let bi = self.lead_best;
         let ld = self.lead_value;
         let mut is_calm = self.calm();
         let k = self.k;
+        let cand_off = (bi as i64 - k) * F;
         if !self.locked {
             // Pomak 0 ima prednost (titl kako je učitan) — za "već je dobro" traži se i ta prednost.
             let need = DP_LOCK + if (bi as i64 - k).abs() <= 5 { INIT0 } else { 0.0 };
             if ld >= need {
-                self.locked = true;
-                self.end = bi as isize;
-                self.fit.clear();
-                self.last_reason = format!("zbir dokaza lead={ld:.1}");
-                self.status.clear();
+                if cand_off.abs() > LARGE_OFF_MS {
+                    match self.verify_large_offset(tl, (b + 1) * BLOCK, cand_off) {
+                        Verify::Confirmed => {
+                            self.locked = true;
+                            self.end = bi as isize;
+                            self.fit.clear();
+                            self.last_reason = format!("potvrđen veliki pomak lead={ld:.1}");
+                            self.status.clear();
+                        }
+                        Verify::Rejected => {
+                            // Lažni veliki pomak (npr. pevana uvodna špica): odbaci nakupljeni šum
+                            // da bi stvarni govor posle špice krenuo čisto od 0.
+                            self.set_prior();
+                            self.c_blocks.clear();
+                            self.c_stay.clear();
+                            self.c_from.clear();
+                            self.path.clear();
+                            self.fit.clear();
+                            self.confident = false;
+                            return;
+                        }
+                        Verify::NeedMoreAudio | Verify::Cooldown => {}
+                    }
+                } else {
+                    self.locked = true;
+                    self.end = bi as isize;
+                    self.fit.clear();
+                    self.last_reason = format!("zbir dokaza lead={ld:.1}");
+                    self.status.clear();
+                }
             }
         } else {
             if self.end < 0 {
@@ -511,17 +669,40 @@ impl SyncTracker {
                 let sum: f64 = self.fit.iter().sum();
                 let fits = self.fit.len() >= 2 && sum >= FIT_MIN;
                 let mut need = if fits { H_FIT } else { HYST };
-                if (bi as i64 - e as i64).abs() > NEAR_RANGE {
+                let far = (bi as i64 - e as i64).abs() > NEAR_RANGE;
+                if far {
                     need = need.max(H_FAR);
                 }
                 if is_calm {
                     need = need.max(H_CALM);
                 }
                 if gain >= need {
-                    self.end = bi as isize;
-                    self.fit.clear();
-                    self.far_sw.push(self.nblk);
-                    is_calm = self.calm();
+                    let allow = if far {
+                        match self.verify_large_offset(tl, (b + 1) * BLOCK, cand_off) {
+                            Verify::Confirmed => true,
+                            Verify::Rejected => {
+                                // Ne dozvoli da špica/muzika posle uvoda odvuče već zaključan titl na ±60 s.
+                                let lo = bi.saturating_sub(NEAR as usize);
+                                let hi = self.dim.min(bi + NEAR as usize + 1);
+                                let cap = self.v[e];
+                                for x in &mut self.v[lo..hi] {
+                                    if *x > cap {
+                                        *x = cap;
+                                    }
+                                }
+                                false
+                            }
+                            Verify::NeedMoreAudio | Verify::Cooldown => false,
+                        }
+                    } else {
+                        true
+                    };
+                    if allow {
+                        self.end = bi as isize;
+                        self.fit.clear();
+                        self.far_sw.push(self.nblk);
+                        is_calm = self.calm();
+                    }
                 }
             }
         }
@@ -697,6 +878,13 @@ impl SyncTracker {
             let b = self.fb;
             self.fb += 1;
             let b0 = b * BLOCK;
+            if self.in_intro(b0, b0 + BLOCK) {
+                self.done.insert(b);
+                if self.locked {
+                    self.gap += 1;
+                }
+                continue;
+            }
             if tl.count(b0, b0 + BLOCK) < MIN_FILL {
                 self.gap += 1; // nije odslušano (preskočen deo): bez dokaza
                 continue;
@@ -710,7 +898,7 @@ impl SyncTracker {
                 self.done.insert(b); // obrađen (bez dokaza) — da se ne bi tražio ponovo
                 continue;
             }
-            self.step(b);
+            self.step(b, tl);
             steps += 1;
         }
         self.backlog = self.fb < due;
@@ -798,25 +986,25 @@ impl SyncTracker {
         }
         let to = pos_f.max(heard_f) + 50;
         let sf = (to - 50 - SCALE_WINDOW_S * 50).max(0);
-        if (tl.count(sf, to) as i64) < SCALE_MIN_S * 50 {
+        let ssp = self.copy_masked(tl, sf, to);
+        if (ssp.iter().filter(|v| !v.is_nan()).count() as i64) < SCALE_MIN_S * 50 {
             return false;
         }
         self.next_scale_tick = self.ticks + SCALE_EVERY;
         self.scale_checks += 1;
-        let ssp = tl.copy(sf, to);
-        let Some(sr) = subsync::solve_default(&ssp, sf, &self.starts, &self.ends, &TRACK_SCALES) else { return false };
+        let Some(sr) = subsync::solve_default(&ssp, sf, &self.speech_starts, &self.speech_ends, &TRACK_SCALES) else { return false };
         if sr.scale == 1.0 || sr.scale == self.scale || !sr.confident() {
             return false;
         }
         if self.scale != 1.0 {
             // već je nađena druga brzina: bliska se menja samo uz jasno bolje poklapanje
-            if let Some(now) = subsync::solve_default(&ssp, sf, &self.starts, &self.ends, &[self.scale]) {
+            if let Some(now) = subsync::solve_default(&ssp, sf, &self.speech_starts, &self.speech_ends, &[self.scale]) {
                 if sr.margin < now.margin + 1.0 {
                     return false;
                 }
             }
         }
-        if subsync::support(&ssp, sf, &self.starts, &self.ends, sr.offset_ms, sr.scale, 90_000) < subsync::MIN_SUPPORT {
+        if subsync::support(&ssp, sf, &self.speech_starts, &self.speech_ends, sr.offset_ms, sr.scale, 90_000) < subsync::MIN_SUPPORT {
             return false;
         }
         // Natpisi se razvlače na nađenu brzinu, a putanja kreće iznova od početka proverenog dela.
@@ -848,7 +1036,7 @@ impl SyncTracker {
         if all.is_empty() {
             return None;
         }
-        let mut sb = format!("1|{:x}", self.scale.to_bits());
+        let mut sb = format!("2|{:x}", self.scale.to_bits());
         for p in all {
             sb.push_str(&format!("|{},{}", p.lo, p.hi));
             for s in p.segs {
@@ -865,7 +1053,7 @@ impl SyncTracker {
             return false;
         }
         let parts: Vec<&str> = state.split('|').collect();
-        if parts.len() < 3 || parts[0] != "1" {
+        if parts.len() < 3 || parts[0] != "2" {
             return false;
         }
         let Ok(bits) = u64::from_str_radix(parts[1], 16) else { return false };
@@ -960,6 +1148,104 @@ mod tests {
         let mut t2 = SyncTracker::new(tr.starts().to_vec(), tr.ends().to_vec());
         assert!(t2.restore(Some(&st)));
         assert_eq!(t2.seg_at(600_000).unwrap().offset_ms, late);
+    }
+
+    /// Sopranos scenario: 95 s glasne pevane špice na početku bez titlova, pa pravi dijalog od 95 s
+    /// nadalje (stvarni pomak +600 ms). Sa poznatim opsegom uvoda (čak i kad stigne naknadno) i
+    /// BEZ poznatog opsega uvoda ne sme da se zaključa na lažnih ±60 s!
+    #[test]
+    fn sopranos_intro_never_locks_60s() {
+        let mut rng = 424242u64;
+        let mut rnd = || {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((rng >> 33) as f64) / (1u64 << 31) as f64
+        };
+        let frames: i64 = 50 * 320; // 320 s
+        let intro_end_f: i64 = 50 * 95; // 95 s špica
+        let tl = SpeechTimeline::new();
+        let mut speech = vec![-6.0f32; frames as usize];
+        // 0..5 s: tišina (HBO logo), 5..95 s: glasna pevana špica sa ritmom
+        for f in (50 * 5)..intro_end_f {
+            let beat = if (f / 25) % 2 == 0 { 0.4 } else { -0.3 };
+            speech[f as usize] = (-1.6 + beat + rnd() * 0.8) as f32;
+        }
+        // 95..310 s: stvarni dijalog sa pomakom +600 ms
+        let (mut starts, mut ends) = (vec![], vec![]);
+        let mut t = intro_end_f + 40;
+        while t < frames - 300 {
+            let len = 55 + (rnd() * 140.0) as i64;
+            for f in t..(t + len).min(frames) {
+                speech[f as usize] = (-2.0 + rnd() * 1.4 - if (f / 9) % 2 == 0 { 1.1 } else { 0.0 }) as f32;
+            }
+            starts.push(t * 20 - 600);
+            ends.push((t + len) * 20 - 600);
+            t += len + 45 + (rnd() * 180.0) as i64;
+        }
+        for (f, v) in speech.iter().enumerate() {
+            tl.put(f as i64, *v);
+        }
+
+        // 1) Bez ikakvog intro_range (npr. offline / Privacy mode / nepoznata serija)
+        let mut tr = SyncTracker::new(starts.clone(), ends.clone());
+        for s in (0..=280_000).step_by(1000) {
+            let heard = (s + 40_000).min(frames * 20);
+            tr.update(&tl, s, heard);
+            if heard <= 95_000 && tr.locked {
+                panic!("Lažno zaključavanje dok se čula samo špica (heard={heard} ms): offset={} ms", tr.offset_ms);
+            }
+            if tr.locked {
+                assert!((tr.offset_ms - 600).abs() <= 500, "lažni pomak na {s} ms: {} ms", tr.offset_ms);
+            }
+        }
+        assert!(tr.locked, "mora da se zaključa kad krene dijalog");
+        let off = tr.seg_at(240_000).unwrap().offset_ms;
+        assert!((off - 600).abs() <= 150, "pogrešan pomak bez intro_range: {off} ms");
+
+        // 2) Sa naknadno prispelim intro_range (npr. TheIntroDB stigao posle 12 s)
+        let mut tr2 = SyncTracker::new(starts, ends);
+        for s in (0..=280_000).step_by(1000) {
+            if s == 12_000 {
+                tr2.set_intro_range(Some((0, 95_000)));
+            }
+            tr2.update(&tl, s, (s + 40_000).min(frames * 20));
+        }
+        assert!(tr2.locked);
+        let off2 = tr2.seg_at(240_000).unwrap().offset_ms;
+        assert!((off2 - 600).abs() <= 150, "pogrešan pomak sa intro_range: {off2} ms");
+    }
+
+    /// Stvaran pomak od +55 s (npr. verzija bez "Previously on...") i dalje mora da se prepozna!
+    #[test]
+    fn real_large_offset_still_locks() {
+        let mut rng = 999111u64;
+        let mut rnd = || {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((rng >> 33) as f64) / (1u64 << 31) as f64
+        };
+        let frames: i64 = 50 * 240;
+        let tl = SpeechTimeline::new();
+        let mut speech = vec![-6.0f32; frames as usize];
+        let (mut starts, mut ends) = (vec![], vec![]);
+        let mut t = 50 * 65; // govor počinje na 65 s, titlovi na 10 s -> stvarni pomak +55 s
+        while t < frames - 200 {
+            let len = 60 + (rnd() * 140.0) as i64;
+            for f in t..(t + len).min(frames) {
+                speech[f as usize] = (-2.0 + rnd() * 1.4 - if (f / 9) % 2 == 0 { 1.1 } else { 0.0 }) as f32;
+            }
+            starts.push(t * 20 - 55_000);
+            ends.push((t + len) * 20 - 55_000);
+            t += len + 45 + (rnd() * 170.0) as i64;
+        }
+        for (f, v) in speech.iter().enumerate() {
+            tl.put(f as i64, *v);
+        }
+        let mut tr = SyncTracker::new(starts, ends);
+        for s in (65_000..=220_000).step_by(1000) {
+            tr.update(&tl, s, (s + 40_000).min(frames * 20));
+        }
+        assert!(tr.locked, "stvarni veliki pomak od +55 s mora da se zaključa");
+        let off = tr.seg_at(200_000).unwrap().offset_ms;
+        assert!((off - 55_000).abs() <= 200, "očekivano +55000 ms, dobijeno {off} ms");
     }
 }
 

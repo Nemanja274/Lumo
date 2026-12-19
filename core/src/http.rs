@@ -8,26 +8,21 @@
 //! - TLS: rustls (ring) sa ugrađenim Mozilla sertifikatima; SSL_CERT_FILE (kao kod OpenSSL-a)
 //!   zamenjuje spisak — za mreže sa sopstvenim sertifikatom (firme, proxy).
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::Read;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::paths;
 
 pub const HTTP_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub fn user_agent() -> &'static str {
-    static UA: OnceLock<String> = OnceLock::new();
-    UA.get_or_init(|| {
-        if cfg!(target_os = "android") {
-            "Lumo/1.0 (Linux; Android)".to_string()
-        } else {
-            format!("Lumo/1.0 ({}; Desktop)", paths::platform_name())
-        }
-    })
+    crate::privacy::user_agent()
 }
 
 #[derive(Debug)]
@@ -100,21 +95,171 @@ pub fn tls_config() -> ureq::tls::TlsConfig {
         .build()
 }
 
-/// Deljeni klijent (veze se ponovo koriste).
-pub fn agent() -> &'static ureq::Agent {
-    static A: OnceLock<ureq::Agent> = OnceLock::new();
-    A.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .tls_config(tls_config())
-            .user_agent(user_agent())
-            .http_status_as_error(false)
-            .max_redirects(6)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .max_idle_connections(24)
-            .max_idle_connections_per_host(4)
-            .build()
-            .new_agent()
-    })
+/// Enkriptovani DNS-over-HTTPS resolver (Cloudflare 1.1.1.1 + rezerva 1.0.0.1 direktno po IP-u,
+/// bez ikakvih neenkriptovanih DNS upita ka ISP-u) sa kešom u memoriji.
+#[derive(Debug)]
+struct DoHResolver {
+    cache: Mutex<HashMap<String, (Instant, Vec<IpAddr>)>>,
+}
+
+impl DoHResolver {
+    fn new() -> Self {
+        Self { cache: Mutex::new(HashMap::new()) }
+    }
+
+    fn doh_agent() -> &'static ureq::Agent {
+        static DOH: OnceLock<ureq::Agent> = OnceLock::new();
+        DOH.get_or_init(|| {
+            ureq::Agent::config_builder()
+                .tls_config(tls_config())
+                .user_agent(crate::privacy::user_agent())
+                .http_status_as_error(false)
+                .max_redirects(0)
+                .timeout_connect(Some(Duration::from_secs(3)))
+                .timeout_global(Some(Duration::from_secs(4)))
+                .build()
+                .new_agent()
+        })
+    }
+
+    fn query_doh(&self, host: &str) -> Option<(Vec<IpAddr>, u64)> {
+        let q = enc(host);
+        for endpoint in ["https://1.1.1.1/dns-query", "https://1.0.0.1/dns-query"] {
+            let url = format!("{endpoint}?name={q}&type=A");
+            let Ok(mut resp) = Self::doh_agent().get(&url).header("Accept", "application/dns-json").call() else {
+                continue;
+            };
+            if resp.status().as_u16() != 200 {
+                continue;
+            }
+            let Ok(raw) = resp.body_mut().with_config().limit(64 * 1024).read_to_vec() else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+                continue;
+            };
+            let Some(arr) = v.get("Answer").and_then(|x| x.as_array()) else {
+                continue;
+            };
+            let mut ips = Vec::new();
+            let mut min_ttl = 300u64;
+            for ans in arr {
+                let ty = ans.get("type").and_then(|x| x.as_u64()).unwrap_or(0);
+                if ty == 1 || ty == 28 {
+                    if let Some(ip) = ans.get("data").and_then(|x| x.as_str()).and_then(|s| s.parse::<IpAddr>().ok()) {
+                        ips.push(ip);
+                        if let Some(ttl) = ans.get("TTL").and_then(|x| x.as_u64()) {
+                            min_ttl = min_ttl.min(ttl);
+                        }
+                    }
+                }
+            }
+            if !ips.is_empty() {
+                return Some((ips, min_ttl.clamp(60, 600)));
+            }
+        }
+        None
+    }
+}
+
+impl ureq::unversioned::resolver::Resolver for DoHResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> std::result::Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let Some(authority) = uri.authority() else {
+            return ureq::unversioned::resolver::DefaultResolver::default().resolve(uri, config, timeout);
+        };
+        let host = authority.host();
+        let host_clean = host.trim_matches(['[', ']']);
+        // Lokalni i direktni IP zahtevi ne idu na javni DoH
+        if host_clean.parse::<IpAddr>().is_ok()
+            || host_clean.eq_ignore_ascii_case("localhost")
+            || host_clean.ends_with(".local")
+            || host_clean.ends_with(".lan")
+            || host_clean.ends_with(".internal")
+        {
+            return ureq::unversioned::resolver::DefaultResolver::default().resolve(uri, config, timeout);
+        }
+        let port = authority.port_u16().unwrap_or_else(|| match uri.scheme_str() {
+            Some("https") => 443,
+            _ => 80,
+        });
+        let key = host_clean.to_ascii_lowercase();
+        let cached = {
+            let g = self.cache.lock();
+            g.get(&key).and_then(|(exp, ips)| if Instant::now() < *exp { Some(ips.clone()) } else { None })
+        };
+        let ips = if let Some(ips) = cached {
+            Some(ips)
+        } else if let Some((ips, ttl)) = self.query_doh(&key) {
+            let mut g = self.cache.lock();
+            if g.len() > 256 {
+                let now = Instant::now();
+                g.retain(|_, (exp, _)| *exp > now);
+            }
+            g.insert(key, (Instant::now() + Duration::from_secs(ttl), ips.clone()));
+            Some(ips)
+        } else {
+            None
+        };
+        if let Some(ips) = ips {
+            let mut out = self.empty();
+            for ip in ips.into_iter().take(16) {
+                out.push(SocketAddr::new(ip, port));
+            }
+            if !out.is_empty() {
+                return Ok(out);
+            }
+        }
+        ureq::unversioned::resolver::DefaultResolver::default().resolve(uri, config, timeout)
+    }
+}
+
+fn build_agent() -> Arc<ureq::Agent> {
+    let priv_on = crate::privacy::is_enabled();
+    let proxy = crate::privacy::active_proxy().and_then(|p| ureq::Proxy::new(&p).ok());
+    let mut cb = ureq::Agent::config_builder()
+        .tls_config(tls_config())
+        .user_agent(user_agent())
+        .http_status_as_error(false)
+        .max_redirects(6)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .max_idle_connections(24)
+        .max_idle_connections_per_host(4);
+    if let Some(p) = proxy {
+        cb = cb.proxy(Some(p));
+    }
+    let cfg = cb.build();
+    if priv_on {
+        Arc::new(ureq::Agent::with_parts(
+            cfg,
+            ureq::unversioned::transport::DefaultConnector::default(),
+            DoHResolver::new(),
+        ))
+    } else {
+        Arc::new(cfg.new_agent())
+    }
+}
+
+/// Deljeni klijent (veze se ponovo koriste; automatski se obnavlja pri promeni režima privatnosti / proxija).
+pub fn agent() -> Arc<ureq::Agent> {
+    static A: OnceLock<RwLock<(u64, Arc<ureq::Agent>)>> = OnceLock::new();
+    let gen = crate::privacy::generation();
+    let lock = A.get_or_init(|| RwLock::new((gen, build_agent())));
+    {
+        let r = lock.read();
+        if r.0 == gen {
+            return r.1.clone();
+        }
+    }
+    let mut w = lock.write();
+    if w.0 != gen {
+        *w = (gen, build_agent());
+    }
+    w.1.clone()
 }
 
 fn now_s() -> f64 {

@@ -22,6 +22,17 @@ pub const DEFAULT_TRACKERS: [&str; 7] = [
     "udp://tracker.openbittorrent.com:6969/announce",
 ];
 
+/// Javni HTTP/HTTPS trackeri za SOCKS5 proxy režim (UDP trackeri se ne koriste jer bi zaobišli proxy).
+pub const DEFAULT_HTTP_TRACKERS: [&str; 7] = [
+    "http://tracker.opentrackr.org:1337/announce",
+    "https://tracker.tamersunion.org:443/announce",
+    "http://tracker.openbittorrent.com:80/announce",
+    "http://tracker.gbitt.info:80/announce",
+    "http://open.acgnxtracker.com:80/announce",
+    "https://tracker.bt4g.com:443/announce",
+    "http://tracker.mywaifu.best:6969/announce",
+];
+
 /// Zajednički tokio runtime za torrent (gledanje i preuzimanja).
 pub fn rt() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -88,8 +99,13 @@ pub fn magnet(hash: &str, trackers: &[String], name: Option<&str>) -> String {
     if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
         sb.push_str(&format!("&dn={}", quote_plus(n)));
     }
+    let socks_only = crate::privacy::active_socks_proxy().is_some();
+    let defaults: &[&str] = if socks_only { &DEFAULT_HTTP_TRACKERS } else { &DEFAULT_TRACKERS };
     let mut seen: Vec<String> = vec![];
-    for t in trackers.iter().map(|s| s.as_str()).chain(DEFAULT_TRACKERS.iter().copied()) {
+    for t in trackers.iter().map(|s| s.as_str()).chain(defaults.iter().copied()) {
+        if socks_only && !t.starts_with("http://") && !t.starts_with("https://") {
+            continue;
+        }
         if !seen.iter().any(|x| x == t) {
             seen.push(t.to_string());
         }

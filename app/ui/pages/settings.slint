@@ -44,6 +44,9 @@ component SettingItem inherits Rectangle {
         if (name == "bolt") { return Icons.bolt; }
         if (name == "notifications") { return Icons.notifications; }
         if (name == "delete") { return Icons.delete; }
+        if (name == "shield") { return Icons.shield; }
+        if (name == "lock") { return Icons.lock; }
+        if (name == "block") { return Icons.block; }
         return Icons.tune;
     }
 
@@ -225,7 +228,7 @@ export component SettingsPage inherits FocusScope {
                 overflow: elide;
             }
             if SettingsState.advanced: Text {
-                text: Tr.t("Settings  ›  Engine, performance & storage", "Podešavanja  ›  Engine, performanse i memorija");
+                text: Tr.t("Settings  ›  Privacy, engine, performance & storage", "Podešavanja  ›  Privatnost, engine, performanse i memorija");
                 color: Theme.text2;
                 font-size: Theme.sp(12.5);
                 overflow: elide;

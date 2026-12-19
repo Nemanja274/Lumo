@@ -209,6 +209,10 @@ impl StreamConnector {
         &self.stats
     }
 
+    pub fn has_proxy(&self) -> bool {
+        self.proxy_config.is_some()
+    }
+
     pub async fn connect(
         &self,
         addr: SocketAddr,

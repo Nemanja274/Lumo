@@ -14,6 +14,7 @@ pub mod library;
 pub mod paths;
 pub mod pool;
 pub mod prefs;
+pub mod privacy;
 pub mod quality;
 pub mod releases;
 pub mod stremio;

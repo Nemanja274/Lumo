@@ -343,6 +343,26 @@ impl SubtitleTrack {
     pub fn cue_ends(&self) -> &[i64] {
         &self.ends
     }
+    /// Natpisi pogodni za poravnanje sa govorom: izbacuje čiste muzičke/špica redove (♪, ♫)
+    /// i čiste SDH opise zvuka u zagradama ([MUSIC PLAYING], (THEME SONG)), da muzika i efekti
+    /// ne vuku auto-sinhronizaciju na pogrešan pomak.
+    pub fn speech_cues(&self) -> (Vec<i64>, Vec<i64>) {
+        let mut s = Vec::with_capacity(self.starts.len());
+        let mut e = Vec::with_capacity(self.ends.len());
+        for i in 0..self.starts.len() {
+            if is_speech_cue(&self.texts[i]) {
+                s.push(self.starts[i]);
+                e.push(self.ends[i]);
+            }
+        }
+        if self.starts.len() >= 20 && (s.len() < 15 || s.len() * 10 < self.starts.len() * 3) {
+            return (self.starts.clone(), self.ends.clone());
+        }
+        if s.is_empty() {
+            return (self.starts.clone(), self.ends.clone());
+        }
+        (s, e)
+    }
     pub fn len(&self) -> usize {
         self.starts.len()
     }
@@ -377,6 +397,31 @@ impl SubtitleTrack {
     pub fn text_plain(&self, indices: &[usize]) -> String {
         to_plain(&self.joined(indices))
     }
+}
+
+/// Da li natpis sadrži stvaran govor (ne čistu muziku ♪/♫ niti samo [SFX]/(muzika) oznaku).
+fn is_speech_cue(raw: &str) -> bool {
+    let plain = to_plain(raw);
+    if plain.contains('♪') || plain.contains('♫') {
+        return false;
+    }
+    let mut depth_sq = 0u32;
+    let mut depth_par = 0u32;
+    let mut has_word = false;
+    for c in plain.chars() {
+        match c {
+            '[' => depth_sq += 1,
+            ']' => depth_sq = depth_sq.saturating_sub(1),
+            '(' => depth_par += 1,
+            ')' => depth_par = depth_par.saturating_sub(1),
+            _ if depth_sq == 0 && depth_par == 0 && c.is_alphanumeric() => {
+                has_word = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    has_word
 }
 
 struct Rx {

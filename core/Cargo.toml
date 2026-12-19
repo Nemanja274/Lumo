@@ -21,10 +21,10 @@ encoding_rs = "0.8"
 realfft = "3"
 zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "socks-proxy"] }
 # TLS: rustls sa "ring" (mali C/asm deo, gradi se i za Windows i Android; bez aws-lc i OpenSSL-a)
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-librqbit = { version = "9.1", default-features = false }
+librqbit = { version = "9.1", default-features = false, features = ["disable-upload"] }
 # samo da se uključe funkcije librqbit-core koje traže "sha1" (implementacija je naša, vendor/sha1w)
 librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "fs"] }

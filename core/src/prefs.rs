@@ -51,6 +51,7 @@ impl Prefs {
         };
         let p = Prefs { path, d: RwLock::new(d) };
         crate::i18n::set_lang(&p.ui_lang());
+        crate::privacy::configure(p.privacy_mode(), &p.proxy_url(), p.block_direct_p2p());
         p
     }
 
@@ -253,6 +254,36 @@ impl Prefs {
     }
     pub fn set_window_geometry(&self, v: Map<String, Value>) {
         self.set("window", Value::Object(v));
+    }
+
+    /// Režim privatnosti (enkriptovani DNS, anoniman identitet, bez seedovanja i LAN/UPnP curenja).
+    pub fn privacy_mode(&self) -> bool {
+        self.get_bool("privacy_mode", true)
+    }
+    pub fn set_privacy_mode(&self, v: bool) {
+        self.set("privacy_mode", Value::from(v));
+        crate::privacy::configure(v, &self.proxy_url(), self.block_direct_p2p());
+        crate::torrent::engine().reload_privacy();
+    }
+
+    /// Opcioni SOCKS5 / HTTP proxy za skrivanje IP adrese i lokacije.
+    pub fn proxy_url(&self) -> String {
+        self.get_str("proxy_url", "")
+    }
+    pub fn set_proxy_url(&self, v: &str) {
+        let clean = v.trim();
+        self.set("proxy_url", Value::from(clean));
+        crate::privacy::configure(self.privacy_mode(), clean, self.block_direct_p2p());
+        crate::torrent::engine().reload_privacy();
+    }
+
+    /// Blokiraj direktne P2P torrente kada nije zadat SOCKS5 proxy (štiti od curenja IP adrese).
+    pub fn block_direct_p2p(&self) -> bool {
+        self.get_bool("block_direct_p2p", false)
+    }
+    pub fn set_block_direct_p2p(&self, v: bool) {
+        self.set("block_direct_p2p", Value::from(v));
+        crate::privacy::configure(self.privacy_mode(), &self.proxy_url(), v);
     }
 
     /// Verzija aplikacije u kojoj je korisnik kliknuo X na obaveštenju o ažuriranju.

@@ -192,6 +192,15 @@ pub fn resolve(core: &Core, s: &Stream) -> Option<Stream> {
 
 /// Šta raditi sa izabranim izvorom (isto kao Playback.play na Androidu).
 pub fn play_action(core: &Core, ctx: &Ctx, s: &Stream, force_external: bool) -> PlayAction {
+    if s.url.is_none() && s.info_hash.is_some() && lumo_core::privacy::should_block_p2p(&core.prefs.server_url()) {
+        return PlayAction::Toast(
+            lumo_core::i18n::tr(
+                "Direct P2P torrent blocked by Privacy mode — pick an HTTPS/Debrid source or set a SOCKS5 proxy in Advanced settings.",
+                "Direktan P2P torrent je blokiran režimom privatnosti — izaberi HTTPS/Debrid izvor ili podesi SOCKS5 proxy u Naprednim podešavanjima.",
+            )
+            .into(),
+        );
+    }
     let external = force_external || core.prefs.external_player();
     let title = display_title(ctx);
     if let Some(r) = resolve(core, s) {
@@ -290,6 +299,16 @@ pub fn download_start(core: &Core, ctx: &Ctx, s: &Stream) -> (bool, String) {
     let mut kind = "http";
     let mut url = s.url.clone();
     if url.is_none() && s.info_hash.is_some() {
+        if lumo_core::privacy::should_block_p2p(&core.prefs.server_url()) {
+            return (
+                false,
+                lumo_core::i18n::tr(
+                    "Direct P2P torrent download is blocked by Privacy mode — use an HTTPS/Debrid source or set a SOCKS5 proxy.",
+                    "Direktno P2P preuzimanje torrenta je blokirano režimom privatnosti — koristi HTTPS/Debrid izvor ili podesi SOCKS5 proxy.",
+                )
+                .into(),
+            );
+        }
         if lumo_core::torrent::engine().is_available() {
             kind = "torrent";
         } else {

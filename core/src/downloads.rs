@@ -326,6 +326,7 @@ pub fn valid_hash(raw: &str) -> Option<String> {
 /// deli jedan torrent: preuzimaju se svi traženi fajlovi.
 pub struct TorrentFetcher {
     ses: Mutex<Option<Arc<Session>>>,
+    ses_gen: std::sync::atomic::AtomicU64,
     handles: Mutex<HashMap<String, Arc<ManagedTorrent>>>,
     /// hash -> {id preuzimanja: indeks fajla (-1 = još nepoznat)}
     wanted: Mutex<HashMap<String, HashMap<String, i64>>>,
@@ -333,17 +334,34 @@ pub struct TorrentFetcher {
 
 impl TorrentFetcher {
     fn new() -> TorrentFetcher {
-        TorrentFetcher { ses: Mutex::new(None), handles: Mutex::new(HashMap::new()), wanted: Mutex::new(HashMap::new()) }
+        TorrentFetcher {
+            ses: Mutex::new(None),
+            ses_gen: std::sync::atomic::AtomicU64::new(0),
+            handles: Mutex::new(HashMap::new()),
+            wanted: Mutex::new(HashMap::new()),
+        }
     }
 
     fn session(&self, dir: &Path) -> Result<Arc<Session>, Fail> {
+        let cur_gen = crate::privacy::generation();
         let mut g = self.ses.lock();
         if let Some(s) = g.clone() {
-            return Ok(s);
+            if self.ses_gen.load(Ordering::Relaxed) == cur_gen || !self.handles.lock().is_empty() {
+                return Ok(s);
+            }
+            if let Some(old) = g.take() {
+                let _ = std::thread::Builder::new().name("dl-privacy-stop".into()).spawn(move || {
+                    rt().block_on(old.stop());
+                });
+            }
         }
         let dht = paths::cache_dir().join("download-dht.json");
+        if crate::privacy::is_enabled() {
+            let _ = std::fs::remove_file(&dht);
+        }
         let s = torrent::engine::start_session(dir, Some(dht), TORRENT_PORT)
             .map_err(|e| Fail::User(format!("{}: {e}", crate::i18n::tr("Torrent session failed to start", "Torrent sesija nije pokrenuta"))))?;
+        self.ses_gen.store(cur_gen, Ordering::Relaxed);
         *g = Some(s.clone());
         Ok(s)
     }

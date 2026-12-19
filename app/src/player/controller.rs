@@ -996,6 +996,12 @@ impl Player {
         let _ = m.set_str("http-header-fields", &list);
         let ua = s.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("user-agent")).map(|(_, v)| v.clone()).unwrap_or_else(|| lumo_core::http::user_agent().to_string());
         let _ = m.set_str("user-agent", &ua);
+        let http_proxy = if local_torrent {
+            String::new()
+        } else {
+            lumo_core::privacy::active_http_proxy().unwrap_or_default()
+        };
+        let _ = m.set_str("http-proxy", &http_proxy);
         self.title = self.ctx.name.clone();
         self.subtitle = self.ctx.label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| s.name.clone().unwrap_or_default().replace('\n', " "));
         if new_stream {
@@ -2304,7 +2310,9 @@ impl Player {
         let total = self.heard_frames();
         let key = Arc::as_ptr(&track) as usize;
         if self.tracker.is_none() || self.tracker_for != Some(key) {
-            let mut tracker = SyncTracker::new(track.cue_starts().to_vec(), track.cue_ends().to_vec());
+            let (sp_starts, sp_ends) = track.speech_cues();
+            let mut tracker = SyncTracker::new_with_speech(track.cue_starts().to_vec(), track.cue_ends().to_vec(), sp_starts, sp_ends);
+            tracker.set_intro_range(self.intro_range);
             self.tracker_pub = Some(tracker.shared());
             self.tracker_cues = Some((tracker.starts(), tracker.ends()));
             // isti video + isti titl kao ranije: mapa od prošli put -> titl je odmah na mestu
@@ -2554,6 +2562,14 @@ impl Player {
         });
         let r = self.intro_audio.or(stored).or(self.intro_db);
         self.intro_range = r.filter(|r| r.1 > r.0);
+        if let Some(tr) = &self.tracker {
+            if tr.lock().set_intro_range(self.intro_range) {
+                self.last_cue_key = None;
+                self.auto_last_filled = None;
+                self.lock_hint_pending = false;
+                later(|| with_player(|p| p.run_auto_sync()));
+            }
+        }
         match self.intro_range {
             Some(ir) if dur > 0 => self.set_mark(ir.0 as f32 / dur as f32, ir.1 as f32 / dur as f32),
             _ => self.set_mark(-1.0, -1.0),

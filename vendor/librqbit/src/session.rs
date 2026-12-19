@@ -1578,6 +1578,11 @@ impl Session {
             trackers.extend(self.trackers.iter().cloned());
         }
 
+        if self.connector.has_proxy() {
+            // Never leak real IP via direct UDP trackers when a SOCKS5 proxy is configured.
+            trackers.retain(|u| matches!(u.scheme(), "http" | "https"));
+        }
+
         let tracker_rx_stats = PeerRxTorrentInfo {
             info_hash,
             session: self.clone(),

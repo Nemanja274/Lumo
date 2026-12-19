@@ -141,6 +141,7 @@ impl Active {
 
 struct St {
     session: Option<Arc<Session>>,
+    session_privacy_gen: u64,
     torrents: HashMap<String, Arc<Active>>,
     idle_token: u64,
 }
@@ -153,7 +154,11 @@ pub struct TorrentEngine {
 
 pub fn engine() -> &'static TorrentEngine {
     static E: std::sync::OnceLock<TorrentEngine> = std::sync::OnceLock::new();
-    E.get_or_init(|| TorrentEngine { st: Mutex::new(St { session: None, torrents: HashMap::new(), idle_token: 0 }), save_dir: Mutex::new(None), state_file: Mutex::new(None) })
+    E.get_or_init(|| TorrentEngine {
+        st: Mutex::new(St { session: None, session_privacy_gen: 0, torrents: HashMap::new(), idle_token: 0 }),
+        save_dir: Mutex::new(None),
+        state_file: Mutex::new(None),
+    })
 }
 
 pub fn listen_opts(port: u16) -> librqbit::ListenerOptions {
@@ -185,6 +190,59 @@ pub fn session_opts(dht_file: Option<PathBuf>, port: u16) -> SessionOptions {
 /// zauzet port) → bez dolaznih veza → bez DHT-a (samo trackeri iz izvora). Za strim su dovoljne
 /// odlazne veze ka seederima, pa sesija radi i kad port ili DHT ne mogu da se otvore.
 pub fn start_session(dir: &std::path::Path, dht_file: Option<PathBuf>, port: u16) -> Result<Arc<Session>, String> {
+    if crate::privacy::is_enabled() {
+        // Režim privatnosti: bez seedovanja (disable_upload), bez LSD multicast-a na LAN-u,
+        // bez dolaznog porta i UPnP-a, nasumičan peer_id, sakriven naziv klijenta, bez čuvanja DHT-a na disk.
+        let socks = crate::privacy::active_socks_proxy();
+        if let Some(proxy_url) = socks {
+            // Sa SOCKS5 proxijem: striktno bez DHT-a (UDP bi zaobišao proxy) i bez fallback-a na direktnu vezu!
+            let mut o = SessionOptions {
+                dht: None,
+                persistence: None,
+                fastresume: false,
+                listen: None,
+                connect: Some(librqbit::ConnectionOptions { proxy_url: Some(proxy_url), enable_tcp: true, peer_opts: None }),
+                peer_id: Some(librqbit_core::Id20::new(crate::privacy::random_peer_id())),
+                peer_limit: Some(if crate::paths::is_android() { 100 } else { 160 }),
+                disable_upload: true,
+                disable_local_service_discovery: true,
+                client_name_and_version: Some(String::new()),
+                ..Default::default()
+            };
+            o.ipv4_only = true;
+            return rt().block_on(Session::new_with_opts(dir.to_path_buf(), o)).map_err(|e| format!("{e:#}"));
+        }
+        // Režim privatnosti bez SOCKS5 proxija: ojačan torrent bez seedovanja, UPnP, LSD i otvorenog porta.
+        let attempts = [(false, true), (true, true), (true, false)];
+        let mut first_err = None;
+        for (v4, dht) in attempts {
+            let o = SessionOptions {
+                dht: if dht {
+                    Some(librqbit::DhtSessionConfig { bootstrap_addrs: None, port: None, persistence: None })
+                } else {
+                    None
+                },
+                persistence: None,
+                fastresume: false,
+                listen: None,
+                peer_id: Some(librqbit_core::Id20::new(crate::privacy::random_peer_id())),
+                peer_limit: Some(if crate::paths::is_android() { 100 } else { 180 }),
+                disable_upload: true,
+                disable_local_service_discovery: true,
+                ipv4_only: v4,
+                client_name_and_version: Some(String::new()),
+                ..Default::default()
+            };
+            match rt().block_on(Session::new_with_opts(dir.to_path_buf(), o)) {
+                Ok(s) => return Ok(s),
+                Err(e) => {
+                    first_err.get_or_insert_with(|| format!("{e:#}"));
+                }
+            }
+        }
+        return Err(first_err.unwrap_or_default());
+    }
+
     // (samo IPv4, dolazne veze, DHT, sačuvan DHT, port)
     let attempts = [
         (false, true, true, true, port),
@@ -222,8 +280,12 @@ impl TorrentEngine {
     /// Samo postavlja folder i čisti ostatke prethodnog rada.
     pub fn init(&self, cache_dir: PathBuf) {
         let d = cache_dir.join("torrents");
+        let dht_file = cache_dir.join("torrent-dht.json");
         *self.save_dir.lock() = Some(d.clone());
-        *self.state_file.lock() = Some(cache_dir.join("torrent-dht.json"));
+        *self.state_file.lock() = Some(dht_file.clone());
+        if crate::privacy::is_enabled() {
+            let _ = std::fs::remove_file(&dht_file);
+        }
         let _ = std::thread::Builder::new().name("torrent-clean".into()).spawn(move || {
             if engine().st.lock().torrents.is_empty() {
                 let _ = std::fs::remove_dir_all(&d);
@@ -232,14 +294,50 @@ impl TorrentEngine {
         });
     }
 
+    /// Primenjuje izmenu režima privatnosti / proxija: briše sačuvano DHT stanje i zatvara neaktivnu sesiju.
+    pub fn reload_privacy(&self) {
+        if crate::privacy::is_enabled() {
+            if let Some(f) = self.state_file.lock().clone() {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+        let old = {
+            let mut st = self.st.lock();
+            if st.torrents.is_empty() {
+                st.session.take()
+            } else {
+                None
+            }
+        };
+        if let Some(s) = old {
+            let _ = std::thread::Builder::new().name("torrent-privacy-stop".into()).spawn(move || {
+                rt().block_on(s.stop());
+            });
+        }
+    }
+
     pub fn is_available(&self) -> bool {
         true
     }
 
     fn ensure_session(&self) -> Result<Arc<Session>, TorrentError> {
         use crate::i18n::tr;
-        if let Some(s) = self.st.lock().session.clone() {
-            return Ok(s);
+        let gen = crate::privacy::generation();
+        let stale = {
+            let mut st = self.st.lock();
+            if let Some(s) = st.session.clone() {
+                if st.session_privacy_gen == gen || !st.torrents.is_empty() {
+                    return Ok(s);
+                }
+                st.session.take()
+            } else {
+                None
+            }
+        };
+        if let Some(old) = stale {
+            let _ = std::thread::Builder::new().name("torrent-privacy-stop".into()).spawn(move || {
+                rt().block_on(old.stop());
+            });
         }
         let dir = self.save_dir.lock().clone().ok_or_else(|| err(tr("Engine is not initialized.", "Engine nije inicijalizovan.")))?;
         let _ = std::fs::create_dir_all(&dir);
@@ -250,6 +348,7 @@ impl TorrentEngine {
             return Ok(existing);
         }
         st.session = Some(s.clone());
+        st.session_privacy_gen = gen;
         Ok(s)
     }
 

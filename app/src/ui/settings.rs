@@ -289,10 +289,10 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
         group: g_system,
         icon: "tune",
         title: tr("Advanced settings", "Napredna podešavanja").into(),
-        value: tr("7 options", "7 opcija").into(),
+        value: tr("10 options", "10 opcija").into(),
         summary: tr(
-            "Torrent sources, video buffer, hardware decoding, ultra mode, player, notifications, cache",
-            "Torrent izvori, bafer, hardversko dekodiranje, ultra režim, plejer, obaveštenja, keš",
+            "Privacy mode, proxy, torrent sources, video buffer, hardware decoding, ultra mode, player, cache",
+            "Privatnost, proxy, torrent izvori, bafer, hardversko dekodiranje, ultra režim, plejer, keš",
         )
         .into(),
         chevron: true,
@@ -320,11 +320,62 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
     let hw = p.hwdec();
     let hw_i = HWDEC_VALUES.iter().position(|v| *v == hw).unwrap_or(0);
     let hnames = hwdec_names();
+    let priv_on = p.privacy_mode();
+    let proxy = p.proxy_url();
+    let proxy_shown = if proxy.trim().is_empty() {
+        tr("Off", "Isključen").to_string()
+    } else {
+        lumo_core::privacy::display_proxy(&proxy)
+    };
+    let block_p2p = p.block_direct_p2p();
+    let g_privacy = tr("PRIVACY & SECURITY", "PRIVATNOST I BEZBEDNOST");
     let g_stream = tr("STREAMING & ENGINE", "STRIMING I ENGINE");
     let g_video = tr("VIDEO & PERFORMANCE", "VIDEO I PERFORMANSE");
     let g_storage = tr("INTERFACE & STORAGE", "INTERFEJS I MEMORIJA");
 
     vec![
+        ItemSpec {
+            key: "privacyMode",
+            group: g_privacy,
+            icon: "shield",
+            title: tr("Privacy mode", "Režim privatnosti").into(),
+            value: yes_no(priv_on, tr("On", "Uključen"), tr("Off", "Isključen")),
+            summary: tr(
+                "Encrypted DNS (DoH), anonymous identity (hides OS/device/app), disables torrent seeding, UPnP, LAN discovery & DHT disk cache",
+                "Enkriptovani DNS (DoH), anoniman identitet (sakriva OS/uređaj/aplikaciju), bez seedovanja torrenta, UPnP, LAN-a i DHT fajla",
+            )
+            .into(),
+            chevron: false,
+            muted_value: !priv_on,
+        },
+        ItemSpec {
+            key: "proxyUrl",
+            group: g_privacy,
+            icon: "lock",
+            title: tr("Proxy (SOCKS5 / HTTP)", "Proxy (SOCKS5 / HTTP)").into(),
+            value: proxy_shown,
+            summary: tr(
+                "Hide real IP & location via SOCKS5/Tor/VPN proxy (e.g. socks5h://127.0.0.1:9050). Disables direct UDP/DHT leaks",
+                "Sakrij stvarnu IP adresu i lokaciju preko SOCKS5/Tor/VPN proxija (npr. socks5h://127.0.0.1:9050). Blokira direktna UDP/DHT curenja",
+            )
+            .into(),
+            chevron: false,
+            muted_value: proxy.trim().is_empty() || !priv_on,
+        },
+        ItemSpec {
+            key: "blockP2p",
+            group: g_privacy,
+            icon: "block",
+            title: tr("Block direct P2P torrents", "Blokiraj direktne P2P torrente").into(),
+            value: yes_no(block_p2p, tr("On", "Uključeno"), tr("Off", "Isključeno")),
+            summary: tr(
+                "Prevents accidental IP exposure in public torrent swarms when no SOCKS5 proxy is configured (allows HTTPS/Debrid)",
+                "Sprečava slučajno izlaganje IP adrese u javnim torrentima kad nema SOCKS5 proxija (dozvoljava HTTPS/Debrid)",
+            )
+            .into(),
+            chevron: false,
+            muted_value: !block_p2p || !priv_on,
+        },
         ItemSpec {
             key: "server",
             group: g_stream,
@@ -619,6 +670,72 @@ fn activate(a: &App, key: &str) {
                 p.set_intro_mode(i as i64);
                 after_set(&app());
             });
+        }
+        "privacyMode" => {
+            let p2 = p.clone();
+            choose_bool(
+                tr("Privacy mode", "Režim privatnosti"),
+                [tr("Off", "Isključen"), tr("On", "Uključen")],
+                p.privacy_mode(),
+                1,
+                move |v| {
+                    p2.set_privacy_mode(v);
+                    if v && p2.proxy_url().is_empty() {
+                        app().toast(tr(
+                            "Privacy mode ON (DoH + no seeding). For full IP hiding on P2P torrents, also use a VPN, SOCKS5 proxy, or Debrid.",
+                            "Režim privatnosti UKLJUČEN (DoH + bez seedovanja). Za potpuno skrivanje IP-a na P2P torrentima koristi i VPN, SOCKS5 proxy ili Debrid.",
+                        ));
+                    }
+                },
+            );
+        }
+        "proxyUrl" => {
+            let cur = p.proxy_url();
+            let p2 = p.clone();
+            dialogs::choose(
+                tr("Proxy (SOCKS5 / HTTP)", "Proxy (SOCKS5 / HTTP)"),
+                &[tr("Off (direct)", "Isključen (direktno)").to_string(), tr("Set proxy URL…", "Unesi proxy adresu…").to_string()],
+                if cur.is_empty() { 0 } else { 1 },
+                move |i| {
+                    if i == 0 {
+                        p2.set_proxy_url("");
+                        after_set(&app());
+                    } else {
+                        let p3 = p2.clone();
+                        dialogs::input(
+                            tr("Proxy URL (SOCKS5 or HTTP)", "Proxy adresa (SOCKS5 ili HTTP)"),
+                            "socks5h://127.0.0.1:9050",
+                            &cur,
+                            false,
+                            move |v| match lumo_core::privacy::validate_proxy(&v) {
+                                Ok(clean) => {
+                                    if !clean.is_empty() && !p3.privacy_mode() {
+                                        p3.set_privacy_mode(true);
+                                    }
+                                    p3.set_proxy_url(&clean);
+                                    after_set(&app());
+                                }
+                                Err(err) => app().toast(&err),
+                            },
+                        );
+                    }
+                },
+            );
+        }
+        "blockP2p" => {
+            let p2 = p.clone();
+            choose_bool(
+                tr("Block direct P2P torrents", "Blokiraj direktne P2P torrente"),
+                [tr("Off", "Isključeno"), tr("On", "Uključeno")],
+                p.block_direct_p2p(),
+                1,
+                move |v| {
+                    if v && !p2.privacy_mode() {
+                        p2.set_privacy_mode(true);
+                    }
+                    p2.set_block_direct_p2p(v);
+                },
+            );
         }
         "server" => {
             let second = if ANDROID { tr("Stremio server on PC…", "Stremio server na računaru…") } else { "Stremio server…" };
