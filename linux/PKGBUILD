@@ -1,7 +1,7 @@
 # Lumo 2.0 — paket za CachyOS / Arch Linux od gotovog programa iz ovog foldera.
 #   makepkg -si        (instalira za sve korisnike; ./install.sh je za samo tvog korisnika)
 pkgname=lumo
-pkgver=2.0.3
+pkgver=2.0.4
 pkgrel=1
 pkgdesc="Lumo — Stremio addon client and media player for movies and TV shows"
 arch=('x86_64')

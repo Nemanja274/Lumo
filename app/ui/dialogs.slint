@@ -32,6 +32,8 @@ export global Dialog {
     callback key(string, bool) -> bool;
     callback field-accepted(int);
     callback hover-option(int);
+    callback preedit-changed(int, string, int);
+    callback focus-field(int);
 }
 
 component OptionRow inherits Rectangle {
@@ -100,14 +102,21 @@ component OptionRow inherits Rectangle {
     }
 }
 
-// Polje za tekst (LumoField): zaobljeno, fokus = narandžast okvir.
+// Polje za tekst (LumoField): zaobljeno, fokus = narandžast okvir, horizontalni skrol i puna IME podrška.
 export component LumoField inherits Rectangle {
     in property <string> placeholder;
     in property <bool> password;
+    in property <bool> clearable: false;
     in-out property <string> text;
     callback accepted();
     callback edited(string);
+    callback preedit-edited(string, int);
+    callback clear-clicked();
+    callback focus-gained();
     out property <bool> focused: input.has-focus;
+    out property <string> preedit-text: input.preedit-text;
+    out property <int> cursor-byte: input.cursor-position-byte-offset;
+    property <bool> has-content: root.text != "" || input.preedit-text != "";
     public function take-focus() {
         input.focus();
     }
@@ -119,28 +128,89 @@ export component LumoField inherits Rectangle {
     background: input.has-focus ? Theme.item-focused : Theme.item;
     border-width: input.has-focus ? Theme.dp(2) : 0;
     border-color: Theme.accent;
-    if root.text == "": Text {
-        x: Theme.dp(18);
-        width: parent.width - Theme.dp(36);
-        text: root.placeholder;
-        color: Theme.text2;
-        font-size: Theme.sp(17);
-        vertical-alignment: center;
-        overflow: elide;
+    // Klik/dodir bilo gde na zaobljeno polje (uključujući margine) fokusira unos
+    TouchArea {
+        clicked => { input.focus(); }
     }
-    input := TextInput {
+    viewport := Rectangle {
         x: Theme.dp(18);
-        width: parent.width - Theme.dp(36);
-        text <=> root.text;
-        color: Theme.text;
-        font-size: Theme.sp(17);
-        selection-background-color: Theme.accent;
-        selection-foreground-color: Theme.accent-ink;
-        vertical-alignment: center;
-        single-line: true;
-        input-type: root.password ? InputType.password : InputType.text;
-        accepted => { root.accepted(); }
-        edited => { root.edited(self.text); }
+        width: max(1px, parent.width - Theme.dp(root.clearable && root.has-content ? 56 : 36));
+        height: parent.height;
+        clip: true;
+        if !root.has-content: Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.placeholder;
+            color: Theme.text2;
+            font-size: Theme.sp(17);
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        input := TextInput {
+            property <length> computed-x: 0px;
+            property <string> pre: self.preedit-text;
+            property <bool> foc: self.has-focus;
+            x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.computed-x));
+            width: max(parent.width - self.text-cursor-width, self.preferred-width);
+            height: parent.height;
+            text <=> root.text;
+            color: Theme.text;
+            font-size: Theme.sp(17);
+            selection-background-color: #F5A62355;
+            selection-foreground-color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: root.password ? InputType.password : InputType.text;
+            input-method-hints: {
+                capitalization: CapitalizationMode.none,
+                auto-correct: false,
+                auto-complete: false,
+            };
+            cursor-position-changed(pos) => {
+                if (pos.x + self.computed-x < 0px) {
+                    self.computed-x = -pos.x;
+                } else if (pos.x + self.computed-x > parent.width - self.text-cursor-width) {
+                    self.computed-x = parent.width - pos.x - self.text-cursor-width;
+                }
+            }
+            changed text => {
+                if (self.text == "" && self.preedit-text == "") {
+                    self.computed-x = 0px;
+                }
+            }
+            changed pre => {
+                if (self.text == "" && self.preedit-text == "") {
+                    self.computed-x = 0px;
+                }
+                root.preedit-edited(self.pre, self.cursor-position-byte-offset);
+            }
+            changed foc => {
+                if (self.foc) {
+                    root.focus-gained();
+                }
+            }
+            accepted => { root.accepted(); }
+            edited => { root.edited(self.text); }
+        }
+    }
+    if root.clearable && root.has-content: Rectangle {
+        x: parent.width - Theme.dp(42);
+        y: (parent.height - self.height) / 2;
+        width: Theme.dp(32);
+        height: Theme.dp(32);
+        border-radius: self.width / 2;
+        background: cta.has-hover ? #FFFFFF1F : transparent;
+        cta := TouchArea {
+            clicked => { root.clear-clicked(); }
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Theme.dp(18);
+            height: Theme.dp(18);
+            path: Icons.close;
+            color: Theme.text2;
+        }
     }
 }
 
@@ -240,6 +310,8 @@ export component DialogView inherits FocusScope {
                     password: Dialog.password1;
                     text <=> Dialog.text1;
                     accepted => { Dialog.field-accepted(0); }
+                    preedit-edited(p, c) => { Dialog.preedit-changed(0, p, c); }
+                    focus-gained => { Dialog.focus-field(0); }
                     property <bool> want: root.visible && Dialog.zone == 0 && Dialog.index == 0;
                     changed want => {
                         if (self.want) {
@@ -265,6 +337,8 @@ export component DialogView inherits FocusScope {
                     password: true;
                     text <=> Dialog.text2;
                     accepted => { Dialog.field-accepted(1); }
+                    preedit-edited(p, c) => { Dialog.preedit-changed(1, p, c); }
+                    focus-gained => { Dialog.focus-field(1); }
                     property <bool> want: root.visible && Dialog.zone == 0 && Dialog.index == 1;
                     changed want => {
                         if (self.want) {

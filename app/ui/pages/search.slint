@@ -1,16 +1,20 @@
-// Pretraga (SearchPage.qml): redovi iz svih kataloga koji podržavaju pretragu.
+// Pretraga (SearchPage.qml): redovi iz svih kataloga koji podržavaju pretragu + živi predlozi dok kucaš.
 import { Theme } from "../theme.slint";
 import { Tr } from "../i18n.slint";
-import { BackButton } from "../widgets.slint";
+import { Icons } from "../icons.slint";
+import { BackButton, Icon } from "../widgets.slint";
 import { LumoField } from "../dialogs.slint";
 import { RowsView } from "../rows.slint";
-import { Row, Page } from "../structs.slint";
-import { Keys } from "../app.slint";
+import { Row, Page, SearchSuggestion } from "../structs.slint";
+import { App, Keys } from "../app.slint";
 
 export global SearchState {
     in property <[Row]> rows;
     in property <string> empty-text;
-    // 0 nazad, 1 polje, 2 redovi
+    in property <[SearchSuggestion]> suggestions;
+    in property <bool> show-suggestions;
+    in property <int> suggestion-index: -1;
+    // 0 nazad, 1 polje, 2 redovi, 3 predlozi
     in property <int> zone: 1;
     in property <int> row;
     in property <int> top-seq;
@@ -18,7 +22,14 @@ export global SearchState {
     // poveća se kad se stranica otvori (fokus na polje)
     in property <int> seq;
     callback edited(string);
+    callback preedit-changed(string, int);
+    callback snapshot-input(string, string, int);
     callback accepted();
+    callback clear-query();
+    callback focus-field();
+    callback pick-suggestion(int);
+    callback hover-suggestion(int);
+    callback dismiss-suggestions();
     callback back();
     callback open(int, int);
     callback menu(int, int);
@@ -57,16 +68,28 @@ export component SearchPage inherits FocusScope {
         width: root.width - Theme.gutter * 2;
         height: field.height;
         spacing: Theme.dp(12);
-        BackButton {
+        back-btn := BackButton {
             y: (parent.height - self.height) / 2;
             focused: SearchState.zone == 0;
             clicked => { SearchState.back(); }
         }
         field := LumoField {
             placeholder: Tr.t("Search movies and series…", "Pretraži filmove i serije…");
+            clearable: true;
             text <=> SearchState.query;
             edited(t) => { SearchState.edited(t); }
-            accepted => { SearchState.accepted(); }
+            preedit-edited(p, c) => { SearchState.preedit-changed(p, c); }
+            focus-gained => { SearchState.focus-field(); }
+            clear-clicked => {
+                root.focus();
+                SearchState.clear-query();
+                field.take-focus();
+            }
+            accepted => {
+                SearchState.snapshot-input(field.text, field.preedit-text, field.cursor-byte);
+                root.focus();
+                SearchState.accepted();
+            }
         }
     }
     rows := RowsView {
@@ -76,16 +99,99 @@ export component SearchPage inherits FocusScope {
         has-focus: SearchState.zone == 2;
         focus-row: SearchState.row;
         top-seq: SearchState.top-seq;
-        open(i, j) => { SearchState.open(i, j); }
-        menu(i, j) => { SearchState.menu(i, j); }
+        open(i, j) => {
+            SearchState.dismiss-suggestions();
+            SearchState.open(i, j);
+        }
+        menu(i, j) => {
+            SearchState.dismiss-suggestions();
+            SearchState.menu(i, j);
+        }
         scrolled(i, x) => { SearchState.scrolled(i, x); }
     }
-    if SearchState.empty-text != "": Text {
+    if SearchState.empty-text != "" && !(SearchState.show-suggestions && SearchState.suggestions.length > 0): Text {
         x: (root.width - self.width) / 2;
         y: rows.y + (rows.height - self.height) / 2;
         text: SearchState.empty-text;
         color: Theme.text2;
         font-size: Theme.sp(17);
         horizontal-alignment: center;
+    }
+
+    // Zatvaranje predloga na dodir/klik van padajuće liste
+    if SearchState.show-suggestions && SearchState.suggestions.length > 0: TouchArea {
+        y: top.y + top.height;
+        width: root.width;
+        height: root.height - self.y;
+        clicked => { SearchState.dismiss-suggestions(); }
+    }
+
+    // Padajuća lista predloga uživo (direktno ispod polja za pretragu)
+    if SearchState.show-suggestions && SearchState.suggestions.length > 0: Rectangle {
+        x: top.x + field.x;
+        y: top.y + top.height + Theme.dp(6);
+        width: field.width;
+        height: sug-col.preferred-height + Theme.dp(12);
+        border-radius: Theme.dp(12);
+        background: #1B202C;
+        border-width: 1px;
+        border-color: #2E374B;
+        drop-shadow-blur: Theme.dp(18);
+        drop-shadow-color: #00000088;
+        drop-shadow-offset-y: Theme.dp(6);
+        sug-col := VerticalLayout {
+            x: Theme.dp(6);
+            y: Theme.dp(6);
+            width: parent.width - Theme.dp(12);
+            spacing: Theme.dp(2);
+            for s[i] in SearchState.suggestions: Rectangle {
+                property <bool> cur: SearchState.zone == 3 && SearchState.suggestion-index == i;
+                property <bool> lit: cur || sta.has-hover;
+                height: Theme.dp(App.phone ? 46 : 42);
+                border-radius: Theme.dp(8);
+                background: cur ? Theme.item-focused : (sta.has-hover ? #FFFFFF10 : transparent);
+                border-width: cur ? Theme.dp(1.5) : 0;
+                border-color: Theme.accent;
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.focus();
+                        SearchState.pick-suggestion(i);
+                    }
+                    moved => {
+                        if (self.has-hover) {
+                            SearchState.hover-suggestion(i);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: Theme.dp(12);
+                    padding-right: Theme.dp(14);
+                    spacing: Theme.dp(12);
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        width: Theme.dp(17);
+                        height: Theme.dp(17);
+                        path: Icons.search;
+                        color: lit ? Theme.accent : Theme.text2;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: s.title;
+                        color: Theme.text;
+                        font-size: Theme.sp(App.phone ? 15 : 15.5);
+                        font-weight: cur ? 600 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if s.meta != "": Text {
+                        text: s.meta;
+                        color: cur ? Theme.accent : Theme.text2;
+                        font-size: Theme.sp(13);
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
     }
 }

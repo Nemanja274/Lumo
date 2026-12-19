@@ -54,6 +54,10 @@ pub struct Dialogs {
     index: i32,
     button: i32,
     seq: i32,
+    preedit1: String,
+    cursor1: i32,
+    preedit2: String,
+    cursor2: i32,
 }
 
 /// Opcije za prijavu (InputDialog.openLogin).
@@ -349,7 +353,8 @@ fn press(i: usize) {
                 None => Run::Nothing,
             },
             Kind::Input if last => {
-                let t = ui.global::<Dialog>().get_text1().to_string();
+                let raw = ui.global::<Dialog>().get_text1().to_string();
+                let t = lumo_core::suggest::compose_text(&raw, &d.preedit1, d.cursor1);
                 match d.on_input.take() {
                     Some(f) => Run::Input(f, t),
                     None => Run::Nothing,
@@ -357,7 +362,8 @@ fn press(i: usize) {
             }
             Kind::Login if last => {
                 let g = ui.global::<Dialog>();
-                let (e, p) = (g.get_text1().to_string(), g.get_text2().to_string());
+                let e = lumo_core::suggest::compose_text(&g.get_text1(), &d.preedit1, d.cursor1);
+                let p = lumo_core::suggest::compose_text(&g.get_text2(), &d.preedit2, d.cursor2);
                 match d.on_login.take() {
                     Some(f) => Run::Login(f, e, p),
                     None => Run::Nothing,
@@ -500,6 +506,37 @@ pub fn bind(ui: &MainWindow) {
     g.on_key(|t, s| key(t.as_str(), s));
     g.on_field_accepted(field_accepted);
     g.on_hover_option(hover_option);
+    g.on_preedit_changed(|idx, pre, cur| {
+        let a = app();
+        let Ok(mut d) = a.dialogs.try_borrow_mut() else { return };
+        if idx == 0 {
+            d.preedit1 = pre.to_string();
+            d.cursor1 = cur;
+        } else {
+            d.preedit2 = pre.to_string();
+            d.cursor2 = cur;
+        }
+    });
+    g.on_focus_field(|idx| {
+        let a = app();
+        let ui = a.ui();
+        let synced = {
+            let Ok(mut d) = a.dialogs.try_borrow_mut() else { return };
+            if matches!(d.kind, Kind::Input | Kind::Login) && (d.zone != 0 || d.index != idx) {
+                d.zone = 0;
+                d.index = idx;
+                Some((d.zone, d.index, d.button))
+            } else {
+                None
+            }
+        };
+        if let Some((zone, index, button)) = synced {
+            let g = ui.global::<Dialog>();
+            g.set_zone(zone);
+            g.set_index(index);
+            g.set_button(button);
+        }
+    });
     let _ = Rc::new(0);
     let _: Option<&dyn Model<Data = bool>> = None;
 }

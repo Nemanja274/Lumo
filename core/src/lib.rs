@@ -19,6 +19,7 @@ pub mod quality;
 pub mod releases;
 pub mod stremio;
 pub mod subs;
+pub mod suggest;
 pub mod torrent;
 pub mod update;
 pub mod watchlist;

@@ -77,8 +77,8 @@ android {
         // 34: bez obaveznog crtanja ispod sistemskih traka (Android 15) i novog "nazad" (16)
         targetSdk = 34
         // veće od stare (Kotlin) verzije: instalira se preko nje, podaci ostaju
-        versionCode = 203
-        versionName = "2.0.3"
+        versionCode = 204
+        versionName = "2.0.4"
     }
 
     // poseban APK po procesoru (manji) + univerzalni (oba);
