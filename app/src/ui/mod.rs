@@ -27,10 +27,11 @@ use slint::ComponentHandle;
 // Nazivi i formatiranje (backend.py)
 
 pub fn type_label(t: &str) -> String {
+    use lumo_core::i18n::tr;
     match t {
-        "movie" => "Filmovi".into(),
-        "series" => "Serije".into(),
-        "channel" => "Kanali".into(),
+        "movie" => tr("Movies", "Filmovi").into(),
+        "series" => tr("Series", "Serije").into(),
+        "channel" => tr("Channels", "Kanali").into(),
         "tv" => "TV".into(),
         "anime" => "Anime".into(),
         _ => capitalize(t),
@@ -47,6 +48,9 @@ pub fn capitalize(t: &str) -> String {
 
 pub fn catalog_name(c: &CatalogDef) -> String {
     let raw = c.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| capitalize(&c.id));
+    if !lumo_core::i18n::is_sr() {
+        return raw;
+    }
     match raw.to_lowercase().as_str() {
         "popular" => "Popularno".into(),
         "new" => "Novo".into(),
@@ -95,10 +99,11 @@ pub fn format_date(iso: Option<&str>) -> String {
 }
 
 pub fn season_label(s: i64) -> String {
+    use lumo_core::i18n::tr;
     match s {
         -1 => "Video".into(),
-        0 => "Specijali".into(),
-        _ => format!("Sezona {s}"),
+        0 => tr("Specials", "Specijali").into(),
+        _ => format!("{} {s}", tr("Season", "Sezona")),
     }
 }
 

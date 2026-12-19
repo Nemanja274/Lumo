@@ -44,7 +44,7 @@ impl Default for EpPanel {
             season_focus: 0,
             center_seq: 0,
             playing_id: String::new(),
-            title: "Epizode".into(),
+            title: lumo_core::i18n::tr("Episodes", "Epizode").into(),
             meta: None,
         }
     }
@@ -339,7 +339,11 @@ pub fn open_episodes(p: &mut Player, m: &Arc<Meta>) {
     let playing = p.ctx.video_id.clone();
     EP.with(|e| {
         let mut e = e.borrow_mut();
-        e.title = m.name.clone();
+        e.title = if m.name.is_empty() {
+            lumo_core::i18n::tr("Episodes", "Epizode").into()
+        } else {
+            m.name.clone()
+        };
         e.meta = Some(m.clone());
         e.playing_id = playing.clone();
         let mut seasons: Vec<(i64, Vec<String>)> = vec![];

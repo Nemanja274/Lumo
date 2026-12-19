@@ -9,7 +9,12 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
 /// Redosled čipova -> filter (0 sve, 1 u toku, 2 odgledano, 3 neodgledano).
-const CHIPS: [(&str, i32); 4] = [("Sve", 0), ("Neodgledano", 3), ("U toku", 1), ("Odgledano", 2)];
+const CHIPS: [(&str, &str, i32); 4] = [
+    ("All", "Sve", 0),
+    ("Unwatched", "Neodgledano", 3),
+    ("In progress", "U toku", 1),
+    ("Watched", "Odgledano", 2),
+];
 
 pub struct Library {
     filter: i32,
@@ -41,7 +46,7 @@ impl Default for Library {
 }
 
 fn chip_index_of(f: i32) -> i32 {
-    CHIPS.iter().position(|(_, x)| *x == f).map(|p| p as i32).unwrap_or(0)
+    CHIPS.iter().position(|(_, _, x)| *x == f).map(|p| p as i32).unwrap_or(0)
 }
 
 fn push(a: &App) {
@@ -55,7 +60,8 @@ fn push(a: &App) {
     g.set_current(l.current);
     g.set_top_seq(l.top_seq);
     let n = a.core.downloads.active_count();
-    g.set_downloads_text(if n > 0 { format!("Preuzimanja ({n})") } else { "Preuzimanja".into() }.into());
+    let dl = lumo_core::i18n::tr("Downloads", "Preuzimanja");
+    g.set_downloads_text(if n > 0 { format!("{dl} ({n})") } else { dl.into() }.into());
 }
 
 /// s_libraryItems: stavke za filter, brojevi za čipove, tekst kad je prazno.
@@ -69,12 +75,15 @@ fn refresh(a: &App) {
     let counts = [all.len(), progress.len(), done.len(), unwatched.len()];
     let flt = a.library.borrow().filter;
     let empty = if all.is_empty() {
-        "Biblioteka je prazna.\nNa stranici serije ili filma izaberi „+ Moja lista“\n(ili desni klik na poster)."
+        lumo_core::i18n::tr(
+            "Your library is empty.\nSelect \"+ My list\" on any movie or series page\n(or right-click a poster).",
+            "Biblioteka je prazna.\nNa stranici serije ili filma izaberi „+ Moja lista“\n(ili desni klik na poster).",
+        )
     } else {
         match flt {
-            2 => "Još nema odgledanih naslova.",
-            1 => "Ništa nije započeto.",
-            3 => "Sve sa liste je započeto ili odgledano.",
+            2 => lumo_core::i18n::tr("No watched titles yet.", "Još nema odgledanih naslova."),
+            1 => lumo_core::i18n::tr("Nothing in progress.", "Ništa nije započeto."),
+            3 => lumo_core::i18n::tr("Everything on your list has been started or watched.", "Sve sa liste je započeto ili odgledano."),
             _ => "",
         }
     };
@@ -88,7 +97,12 @@ fn refresh(a: &App) {
         let mut l = a.library.borrow_mut();
         l.model.set_vec(shown.iter().map(|it| poster_of(&a.core, it)).collect::<Vec<_>>());
         l.items = shown;
-        l.chips.set_vec(CHIPS.iter().map(|(label, f)| SharedString::from(format!("{label} ({})", counts[*f as usize]))).collect::<Vec<_>>());
+        l.chips.set_vec(
+            CHIPS
+                .iter()
+                .map(|(en, sr, f)| SharedString::from(format!("{} ({})", lumo_core::i18n::tr(en, sr), counts[*f as usize])))
+                .collect::<Vec<_>>(),
+        );
         let n = l.items.len() as i32;
         l.current = l.current.min(n - 1).max(0);
         if l.zone == 3 && n == 0 {
@@ -115,7 +129,7 @@ pub fn bind(ui: &MainWindow) {
         let a = app();
         {
             let mut l = a.library.borrow_mut();
-            l.filter = CHIPS.get(i as usize).map(|c| c.1).unwrap_or(0);
+            l.filter = CHIPS.get(i as usize).map(|c| c.2).unwrap_or(0);
             l.chip_focus = i;
             l.top_seq += 1;
         }
@@ -204,10 +218,10 @@ fn item_menu(a: &App, i: usize) {
     let (m2, s2) = (m.clone(), src.clone());
     let id = m.id.clone();
     let opts: Vec<(String, Action)> = vec![
-        ("Otvori".into(), Box::new(move || crate::ui::detail::open(&app(), &m2, &s2, ""))),
+        (lumo_core::i18n::tr("Open", "Otvori").into(), Box::new(move || crate::ui::detail::open(&app(), &m2, &s2, ""))),
         menus::watched_option(&m, &src, Some(|| refresh(&app()))),
         (
-            "Ukloni iz biblioteke".into(),
+            lumo_core::i18n::tr("Remove from library", "Ukloni iz biblioteke").into(),
             Box::new(move || {
                 let a = app();
                 a.core.watchlist.remove(&id, true);
@@ -281,7 +295,7 @@ pub fn key(a: &App, k: KeyIn) -> bool {
                 }
                 K::Ok | K::Space => {
                     let i = l.chip_focus;
-                    l.filter = CHIPS[i as usize].1;
+                    l.filter = CHIPS[i as usize].2;
                     l.top_seq += 1;
                     drop(l);
                     refresh(a);

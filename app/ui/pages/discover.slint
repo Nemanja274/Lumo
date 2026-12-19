@@ -1,5 +1,6 @@
 // Istraži (DiscoverPage.qml): tip -> katalog -> žanr ili godina; rezultati u mreži postera.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { BackButton, Spinner } from "../widgets.slint";
 import { ChipBar } from "../lists.slint";
 import { PosterGrid } from "../grid.slint";
@@ -52,7 +53,7 @@ export component DiscoverPage inherits FocusScope {
             }
             Text {
                 vertical-alignment: center;
-                text: "Istraži";
+                text: Tr.t("Discover", "Istraži");
                 color: Theme.text;
                 font-size: Theme.sp(App.phone ? 22 : 26);
             }

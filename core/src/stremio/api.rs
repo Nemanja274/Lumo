@@ -61,14 +61,15 @@ impl From<http::HttpError> for StremioError {
     }
 }
 
-/// Poruke servera na srpskom gde je jasno šta znače.
+/// Poruke servera prevedene gde je jasno šta znače.
 pub fn friendly(message: &str) -> String {
+    use crate::i18n::tr;
     let m = message.to_lowercase();
     if m.contains("passphrase") || m.contains("password") {
-        return "Pogrešna lozinka".into();
+        return tr("Wrong password", "Pogrešna lozinka").into();
     }
     if m.contains("user not found") || m.contains("no such user") {
-        return "Ne postoji Stremio nalog sa tim e-mailom".into();
+        return tr("No Stremio account exists with that e-mail", "Ne postoji Stremio nalog sa tim e-mailom").into();
     }
     message.to_string()
 }
@@ -96,20 +97,28 @@ fn post(url: &str, body: &Value, timeout_ms: u64) -> Result<Value, StremioError>
             }
         }
     }
-    serde_json::from_slice(&raw).map_err(|_| StremioError { message: "Neispravan odgovor Stremio servera".into(), code: 0, network: true })
+    serde_json::from_slice(&raw).map_err(|_| StremioError {
+        message: crate::i18n::tr("Invalid response from Stremio server", "Neispravan odgovor Stremio servera").into(),
+        code: 0,
+        network: true,
+    })
 }
 
 pub fn call(method: &str, body: Value, timeout_ms: u64) -> Result<Value, StremioError> {
     let o = post(&format!("{}{method}", api_base()), &body, timeout_ms)?;
     if !o.is_object() {
-        return Err(StremioError::new("Neispravan odgovor Stremio servera"));
+        return Err(StremioError::new(crate::i18n::tr("Invalid response from Stremio server", "Neispravan odgovor Stremio servera")));
     }
     match o.get("error") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => {}
         Some(Value::String(s)) if s.is_empty() => {}
         Some(err @ Value::Object(_)) => {
             let code = err.get("code").and_then(|c| c.as_f64()).map(|c| c as i64).unwrap_or(0);
-            return Err(StremioError { message: friendly(&jstr(err, "message").unwrap_or_else(|| "Greška Stremio servera".into())), code, network: false });
+            return Err(StremioError {
+                message: friendly(&jstr(err, "message").unwrap_or_else(|| crate::i18n::tr("Stremio server error", "Greška Stremio servera").into())),
+                code,
+                network: false,
+            });
         }
         Some(Value::String(s)) => return Err(StremioError::new(s.clone())),
         Some(other) => return Err(StremioError::new(other.to_string())),
@@ -120,7 +129,7 @@ pub fn call(method: &str, body: Value, timeout_ms: u64) -> Result<Value, Stremio
 /// (authKey, email naloga). Lozinka se šalje samo ovde i nigde se ne čuva.
 pub fn login(email: &str, password: &str) -> Result<(String, String), StremioError> {
     let r = call("login", json!({"type": "Login", "email": email.trim(), "password": password, "facebook": false}), 30_000)?;
-    let key = jstr(&r, "authKey").ok_or_else(|| StremioError::new("Prijava nije uspela"))?;
+    let key = jstr(&r, "authKey").ok_or_else(|| StremioError::new(crate::i18n::tr("Sign in failed", "Prijava nije uspela")))?;
     let em = jobjv(&r, "user").and_then(|u| jstr(u, "email")).unwrap_or_else(|| email.trim().to_string());
     Ok((key, em))
 }

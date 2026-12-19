@@ -138,9 +138,15 @@ fn build_rows(a: &App) {
         set_empty(
             a,
             if a.core.store.all().is_empty() {
-                "Nema instaliranih addona.\nProveri internet vezu ili dodaj addone u Podešavanja → Addoni."
+                lumo_core::i18n::tr(
+                    "No addons installed.\nCheck your internet connection or add addons in Settings → Addons.",
+                    "Nema instaliranih addona.\nProveri internet vezu ili dodaj addone u Podešavanja → Addoni.",
+                )
             } else {
-                "Instalirani addoni nemaju kataloge.\nDodaj Cinemeta ili drugi addon sa katalozima."
+                lumo_core::i18n::tr(
+                    "Installed addons have no catalogs.\nAdd Cinemeta or another catalog addon.",
+                    "Instalirani addoni nemaju kataloge.\nDodaj Cinemeta ili drugi addon sa katalozima.",
+                )
             },
         );
     } else {
@@ -227,14 +233,14 @@ fn refresh_special(a: &App, key: &str, title: &str, kind: RowKind, items: Vec<PI
 
 fn refresh_continue(a: &App) {
     let items = continue_items(a);
-    refresh_special(a, "continue", "Nastavi gledanje", RowKind::Continue, items, |_| 0);
+    refresh_special(a, "continue", lumo_core::i18n::tr("Continue watching", "Nastavi gledanje"), RowKind::Continue, items, |_| 0);
 }
 
 /// "Moja lista" odmah ispod "Nastavi gledanje" (ili na vrhu).
 fn refresh_watchlist(a: &App) {
     a.home.borrow_mut().built_for_watchlist = a.core.watchlist_change_count();
     let items = watchlist_items(a);
-    refresh_special(a, "watchlist", "Moja lista", RowKind::Watchlist, items, |rows| rows.index_of("continue").map(|c| c + 1).unwrap_or(0));
+    refresh_special(a, "watchlist", lumo_core::i18n::tr("My list", "Moja lista"), RowKind::Watchlist, items, |rows| rows.index_of("continue").map(|c| c + 1).unwrap_or(0));
 }
 
 /// Pri pokretanju fokus ide na prvi poster.
@@ -276,7 +282,13 @@ pub fn row_loaded(a: &App, res: Loaded) {
                 refocus_after_removal(a);
             }
             if a.home.borrow().rows.count() == 0 {
-                set_empty(a, "Katalozi nisu dostupni.\nProveri internet ili dodaj addon sa katalozima.");
+                set_empty(
+                    a,
+                    lumo_core::i18n::tr(
+                        "Catalogs are unavailable.\nCheck your internet connection or add a catalog addon.",
+                        "Katalozi nisu dostupni.\nProveri internet ili dodaj addon sa katalozima.",
+                    ),
+                );
             }
             let first_has = a.home.borrow().rows.rows.first().is_some_and(|r| !r.items.is_empty());
             if first_has {
@@ -310,6 +322,40 @@ pub fn sync_applied(a: &App) {
     refresh_continue(a);
     if a.home.borrow().built_for_watchlist != a.core.watchlist_change_count() {
         refresh_watchlist(a);
+    }
+}
+
+pub fn refresh_language(a: &App) {
+    if a.home.borrow().built_for_change.is_none() {
+        return;
+    }
+    let titles: Vec<(String, String)> = a
+        .core
+        .store
+        .all()
+        .iter()
+        .flat_map(|ad| {
+            ad.manifest
+                .catalogs
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.requires_extra())
+                .map(move |(i, c)| (format!("{}|{}", ad.transport_url, i), row_title(c)))
+        })
+        .collect();
+    let mut h = a.home.borrow_mut();
+    for i in 0..h.rows.rows.len() {
+        let new_title = match &h.rows.rows[i].kind {
+            RowKind::Continue => Some(lumo_core::i18n::tr("Continue watching", "Nastavi gledanje").to_string()),
+            RowKind::Watchlist => Some(lumo_core::i18n::tr("My list", "Moja lista").to_string()),
+            RowKind::Catalog { .. } => titles.iter().find(|(k, _)| k == &h.rows.rows[i].key).map(|(_, t)| t.clone()),
+        };
+        if let Some(t) = new_title {
+            if h.rows.rows[i].title != t {
+                h.rows.rows[i].title = t;
+                h.rows.refresh_row(i);
+            }
+        }
     }
 }
 
@@ -364,23 +410,28 @@ fn quick_remove(a: &App, i: usize, j: usize) {
 }
 
 fn poster_menu(a: &App, i: usize, j: usize) {
+    use lumo_core::i18n::tr;
     let Some((m, kind)) = item_at(a, i, j) else { return };
     let src = source_for(a, &kind, &m);
     let mut opts: Vec<(String, dialogs::Action)> = vec![];
     {
         let (m, src) = (m.clone(), src.clone());
-        opts.push(("Otvori".into(), Box::new(move || crate::ui::detail::open(&app(), &m, &src, ""))));
+        opts.push((tr("Open", "Otvori").into(), Box::new(move || crate::ui::detail::open(&app(), &m, &src, ""))));
     }
     opts.push(menus::watchlist_option(&m, &src, Some(|| refresh_watchlist(&app()))));
     opts.push(menus::watched_option(&m, &src, Some(|| refresh_continue(&app()))));
     if matches!(kind, RowKind::Continue) {
         let m2 = m.clone();
         opts.push((
-            "Ukloni iz Nastavi gledanje".into(),
+            tr("Remove from Continue watching", "Ukloni iz Nastavi gledanje").into(),
             Box::new(move || {
-                let msg = format!("Ukloniti „{}“ iz Nastavi gledanje?", m2.name);
+                let msg = if lumo_core::i18n::is_sr() {
+                    format!("Ukloniti „{}“ iz Nastavi gledanje?", m2.name)
+                } else {
+                    format!("Remove \"{}\" from Continue watching?", m2.name)
+                };
                 let id = m2.id.clone();
-                dialogs::confirm("Ukloni", &msg, "Ukloni", move || {
+                dialogs::confirm(tr("Remove", "Ukloni"), &msg, tr("Remove", "Ukloni"), move || {
                     let a = app();
                     a.core.library.remove(&id);
                     refresh_continue(&a);

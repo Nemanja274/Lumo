@@ -45,6 +45,9 @@ static SR: [(&str, &str); 38] = [
 ];
 
 pub fn genre_label(value: &str) -> String {
+    if !crate::i18n::is_sr() {
+        return value.trim().to_string();
+    }
     let k = value.trim().to_lowercase();
     match SR.binary_search_by(|(a, _)| (*a).cmp(k.as_str())) {
         Ok(i) => SR[i].1.to_string(),
@@ -56,7 +59,12 @@ pub fn genre_label(value: &str) -> String {
 mod tests {
     #[test]
     fn labels() {
+        let _g = crate::i18n::TEST_LOCK.lock().unwrap();
+        crate::i18n::set_lang("en");
+        assert_eq!(super::genre_label(" Sci-Fi "), "Sci-Fi");
+        crate::i18n::set_lang("sr");
         assert_eq!(super::genre_label(" Sci-Fi "), "Naučna fantastika");
         assert_eq!(super::genre_label("Xyz"), "Xyz");
+        crate::i18n::set_lang("en");
     }
 }

@@ -41,12 +41,13 @@ pub enum HttpError {
 
 impl std::fmt::Display for HttpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::i18n::tr;
         match self {
             HttpError::Status(c) => write!(f, "HTTP {c}"),
-            HttpError::Timeout => write!(f, "Isteklo vreme za odgovor"),
-            HttpError::TooLarge => write!(f, "Odgovor je prevelik"),
+            HttpError::Timeout => f.write_str(tr("Request timed out", "Isteklo vreme za odgovor")),
+            HttpError::TooLarge => f.write_str(tr("Response is too large", "Odgovor je prevelik")),
             HttpError::Io(e) => write!(f, "{e}"),
-            HttpError::Json(e) => write!(f, "Neispravan odgovor: {e}"),
+            HttpError::Json(e) => write!(f, "{}: {e}", tr("Invalid response", "Neispravan odgovor")),
         }
     }
 }
@@ -439,7 +440,7 @@ pub fn get_json_h(url: &str, timeout_ms: u64, use_cache: bool, headers: &[(&str,
 pub fn get_json_object(url: &str, timeout_ms: u64, use_cache: bool) -> Result<Value> {
     let v = get_json(url, timeout_ms, use_cache)?;
     if !v.is_object() {
-        return Err(HttpError::Json("Očekivan JSON objekat".into()));
+        return Err(HttpError::Json(crate::i18n::tr("Expected JSON object", "Očekivan JSON objekat").into()));
     }
     Ok(v)
 }

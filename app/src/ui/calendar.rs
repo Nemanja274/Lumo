@@ -6,7 +6,7 @@ use crate::ui::PItem;
 use crate::{CalCell, CalEp, CalendarState, MainWindow, Page};
 use chrono::{Datelike, NaiveDate};
 use lumo_core::library::is_finished;
-use lumo_core::releases::{self, day_label, local_date, MONTHS, WEEKDAYS_SHORT};
+use lumo_core::releases::{self, day_label, local_date};
 use lumo_core::watchlist::Item as WlItem;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
@@ -186,11 +186,11 @@ fn load_month(a: &App) {
                 mark: if x.watched {
                     "✓"
                 } else if x.is_today {
-                    "Danas"
+                    lumo_core::i18n::tr("Today", "Danas")
                 } else if x.past {
                     ""
                 } else {
-                    "Uskoro"
+                    lumo_core::i18n::tr("Soon", "Uskoro")
                 }
                 .into(),
                 day: x.day as i32,
@@ -233,15 +233,20 @@ fn load_month(a: &App) {
 }
 
 fn empty_text(c: &Calendar) -> String {
+    use lumo_core::i18n::tr;
     if c.series_count == 0 {
-        return "Na Mojoj listi nema serija.\nDodaj seriju na listu („+ Moja lista“) i ovde ćeš videti kada izlaze nove epizode.".into();
+        return tr(
+            "No series in My list.\nAdd a series to your list (\"+ My list\") to see upcoming episodes here.",
+            "Na Mojoj listi nema serija.\nDodaj seriju na listu („+ Moja lista“) i ovde ćeš videti kada izlaze nove epizode.",
+        )
+        .into();
     }
     if c.refreshing && c.loaded_count < c.series_count {
-        return "Učitavanje epizoda…".into();
+        return tr("Loading episodes…", "Učitavanje epizoda…").into();
     }
-    let mut t = "Nema epizoda u ovom mesecu.".to_string();
+    let mut t = tr("No episodes this month.", "Nema epizoda u ovom mesecu.").to_string();
     if !c.next.is_empty() {
-        t.push_str(&format!("\n\nSledeća epizoda:\n{}", c.next));
+        t.push_str(&format!("\n\n{}:\n{}", tr("Next episode", "Sledeća epizoda"), c.next));
     }
     t
 }
@@ -265,7 +270,8 @@ fn push(a: &App) {
     let g = ui.global::<CalendarState>();
     let c = a.calendar.borrow();
     g.set_list_top(list_top(&c));
-    g.set_title(format!("{} {}", MONTHS[(c.month as usize).saturating_sub(1).min(11)], c.year).into());
+    g.set_weekdays(ModelRc::new(VecModel::from(releases::weekdays_short().iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())));
+    g.set_title(format!("{} {}", releases::months()[(c.month as usize).saturating_sub(1).min(11)], c.year).into());
     g.set_sel_day(c.sel_day as i32);
     g.set_refreshing(c.refreshing);
     g.set_empty_text(empty_text(&c).into());
@@ -405,7 +411,12 @@ fn refresh(a: &App, force: bool) {
                 push(&a);
             }
             if force && failed > 0 {
-                a.toast(&format!("Za {failed} {} epizode trenutno nisu dostupne.", if failed == 1 { "seriju" } else { "serije" }));
+                let msg = if lumo_core::i18n::is_sr() {
+                    format!("Za {failed} {} epizode trenutno nisu dostupne.", if failed == 1 { "seriju" } else { "serije" })
+                } else {
+                    format!("Episodes are currently unavailable for {failed} {}.", if failed == 1 { "series" } else { "series" })
+                };
+                a.toast(&msg);
             }
         },
     );
@@ -491,7 +502,7 @@ pub fn sync_applied(a: &App) {
 
 pub fn bind(ui: &MainWindow) {
     let g = ui.global::<CalendarState>();
-    g.set_weekdays(ModelRc::new(VecModel::from(WEEKDAYS_SHORT.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())));
+    g.set_weekdays(ModelRc::new(VecModel::from(releases::weekdays_short().iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())));
     {
         let a = app();
         let c = a.calendar.borrow();

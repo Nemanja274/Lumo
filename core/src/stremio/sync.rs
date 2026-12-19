@@ -441,20 +441,21 @@ impl SyncResult {
         SyncResult { error: Some(e.into()), ..Default::default() }
     }
     pub fn text(&self) -> String {
+        use crate::i18n::tr;
         if let Some(e) = &self.error {
             return format!("Stremio: {e}");
         }
         if self.changed_local == 0 && self.pushed == 0 {
-            return "Stremio: sve je usklađeno".into();
+            return tr("Stremio: everything is up to date", "Stremio: sve je usklađeno").into();
         }
         let mut parts = vec![];
         if self.changed_local > 0 {
-            parts.push(format!("sa Stremio-a: {}", self.changed_local));
+            parts.push(format!("{}: {}", tr("from Stremio", "sa Stremio-a"), self.changed_local));
         }
         if self.pushed > 0 {
-            parts.push(format!("na Stremio: {}", self.pushed));
+            parts.push(format!("{}: {}", tr("to Stremio", "na Stremio"), self.pushed));
         }
-        format!("Stremio sinhronizovan ({})", parts.join(", "))
+        format!("{} ({})", tr("Stremio synced", "Stremio sinhronizovan"), parts.join(", "))
     }
 }
 
@@ -589,31 +590,32 @@ impl StremioSync {
     }
 
     pub fn status_text(&self) -> String {
+        use crate::i18n::tr;
         if self.is_running() {
-            return "Sinhronizacija u toku…".into();
+            return tr("Syncing…", "Sinhronizacija u toku…").into();
         }
         let a = self.account.lock();
         if let Some(e) = &a.last_error {
-            return format!("Greška: {e}");
+            return format!("{}: {e}", tr("Error", "Greška"));
         }
         if a.auth_key.is_none() {
             return String::new();
         }
         if a.last_sync <= 0 {
-            return "Još nije sinhronizovano".into();
+            return tr("Not synced yet", "Još nije sinhronizovano").into();
         }
         let mins = (now_ms() - a.last_sync) / 60000;
         if mins < 1 {
-            return "Sinhronizovano upravo sada".into();
+            return tr("Synced just now", "Sinhronizovano upravo sada").into();
         }
         if mins < 60 {
-            return format!("Sinhronizovano pre {mins} min");
+            return if crate::i18n::is_sr() { format!("Sinhronizovano pre {mins} min") } else { format!("Synced {mins} min ago") };
         }
         let h = mins / 60;
         if h < 48 {
-            format!("Sinhronizovano pre {h} h")
+            if crate::i18n::is_sr() { format!("Sinhronizovano pre {h} h") } else { format!("Synced {h} h ago") }
         } else {
-            "Sinhronizovano pre više dana".into()
+            tr("Synced several days ago", "Sinhronizovano pre više dana").into()
         }
     }
 
@@ -707,13 +709,14 @@ impl StremioSync {
     // --- prolaz --------------------------------------------------------------------------------
 
     pub fn sync(&self) -> SyncResult {
+        use crate::i18n::tr;
         if !self.logged_in() {
-            return SyncResult::err("nisi prijavljen na Stremio");
+            return SyncResult::err(tr("not signed in to Stremio", "nisi prijavljen na Stremio"));
         }
         let res = {
             let _g = self.pass.lock();
             if !self.logged_in() {
-                return SyncResult::err("nisi prijavljen na Stremio");
+                return SyncResult::err(tr("not signed in to Stremio", "nisi prijavljen na Stremio"));
             }
             self.running.store(true, Ordering::SeqCst);
             self.dirty.store(false, Ordering::SeqCst);
@@ -730,15 +733,15 @@ impl StremioSync {
                 Err(e) => {
                     self.dirty.store(true, Ordering::SeqCst);
                     let msg = if e.network {
-                        "nema veze sa Stremio serverom".to_string()
+                        tr("cannot reach Stremio server", "nema veze sa Stremio serverom").to_string()
                     } else if e.session_expired() {
                         // kao Stremio: sesija više ne važi -> odjava (lista i istorija ostaju u Lumo-u;
                         // stanje sinhronizacije ostaje za ponovnu prijavu na isti nalog)
                         a.auth_key = None;
                         *self.store.lock() = None;
-                        "sesija je istekla — prijavi se ponovo".to_string()
+                        tr("session expired — please sign in again", "sesija je istekla — prijavi se ponovo").to_string()
                     } else if e.message.is_empty() {
-                        "greška Stremio servera".to_string()
+                        tr("Stremio server error", "greška Stremio servera").to_string()
                     } else {
                         e.message.clone()
                     };
@@ -883,7 +886,9 @@ impl StremioSync {
     }
 
     fn sync_locked(&self) -> Result<SyncResult, StremioError> {
-        let key = self.auth_key().ok_or_else(|| StremioError::new("nisi prijavljen na Stremio"))?;
+        let key = self
+            .auth_key()
+            .ok_or_else(|| StremioError::new(crate::i18n::tr("not signed in to Stremio", "nisi prijavljen na Stremio")))?;
         let mut store_guard = self.store.lock();
         if store_guard.is_none() {
             *store_guard = Some(Store::load());
@@ -1043,7 +1048,10 @@ impl StremioSync {
             }
         }
         if !(lib.flush(30.0) && wlist.flush(30.0)) {
-            return Err(StremioError::new("lista ili istorija nisu mogle da se sačuvaju na disk"));
+            return Err(StremioError::new(crate::i18n::tr(
+                "could not save list or history to disk",
+                "lista ili istorija nisu mogle da se sačuvaju na disk",
+            )));
         }
         for (id, b, s, sent, rm, retry) in pending {
             if sent && err.is_some() {
@@ -1052,7 +1060,10 @@ impl StremioSync {
             store.put(&id, b, &s, rm, retry);
         }
         if !store.save() {
-            return Err(StremioError::new("stanje sinhronizacije nije moglo da se sačuva"));
+            return Err(StremioError::new(crate::i18n::tr(
+                "could not save sync state",
+                "stanje sinhronizacije nije moglo da se sačuva",
+            )));
         }
         if fresh {
             res.restored = res.changed_local;
@@ -1064,7 +1075,10 @@ impl StremioSync {
         log(format!("preuzeto {}, u Lumo {}, poslato {}, odloženo {}", res.pulled, res.changed_local, res.pushed, res.deferred));
         if let Some(e) = err {
             if e.network {
-                return Err(StremioError::new("slanje promena nije uspelo"));
+                return Err(StremioError::new(crate::i18n::tr(
+                    "failed to push changes",
+                    "slanje promena nije uspelo",
+                )));
             }
             return Err(e);
         }

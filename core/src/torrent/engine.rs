@@ -72,7 +72,7 @@ pub enum TorrentError {
 impl std::fmt::Display for TorrentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TorrentError::Cancelled => write!(f, "Otkazano"),
+            TorrentError::Cancelled => f.write_str(crate::i18n::tr("Cancelled", "Otkazano")),
             TorrentError::Msg(m) => write!(f, "{m}"),
         }
     }
@@ -237,13 +237,14 @@ impl TorrentEngine {
     }
 
     fn ensure_session(&self) -> Result<Arc<Session>, TorrentError> {
+        use crate::i18n::tr;
         if let Some(s) = self.st.lock().session.clone() {
             return Ok(s);
         }
-        let dir = self.save_dir.lock().clone().ok_or_else(|| err("Engine nije inicijalizovan."))?;
+        let dir = self.save_dir.lock().clone().ok_or_else(|| err(tr("Engine is not initialized.", "Engine nije inicijalizovan.")))?;
         let _ = std::fs::create_dir_all(&dir);
         let dht = self.state_file.lock().clone();
-        let s = start_session(&dir, dht, 0).map_err(|e| err(format!("Torrent sesija nije pokrenuta: {e}")))?;
+        let s = start_session(&dir, dht, 0).map_err(|e| err(format!("{}: {e}", tr("Torrent session failed to start", "Torrent sesija nije pokrenuta"))))?;
         let mut st = self.st.lock();
         if let Some(existing) = st.session.clone() {
             return Ok(existing);
@@ -285,17 +286,18 @@ impl TorrentEngine {
         check()?;
         let a = self.acquire(&h, trackers, hint, on_status, cancel)?;
         let res = (|| -> Result<PreparedFile, TorrentError> {
-            let files: Vec<FileInfo> = a.handle.with_metadata(|m| m.file_infos.clone()).map_err(|_| err("Metadata nije dostupna."))?;
+            use crate::i18n::tr;
+            let files: Vec<FileInfo> = a.handle.with_metadata(|m| m.file_infos.clone()).map_err(|_| err(tr("Metadata is not available.", "Metadata nije dostupna.")))?;
             let entries: Vec<FileEntry> = files
                 .iter()
                 .map(|f| FileEntry { name: f.relative_filename.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: f.len, pad: f.attrs.padding })
                 .collect();
-            let idx = choose_file(&entries, file_idx, hint).ok_or_else(|| err("Torrent nema fajl za reprodukciju."))?;
+            let idx = choose_file(&entries, file_idx, hint).ok_or_else(|| err(tr("Torrent has no playable file.", "Torrent nema fajl za reprodukciju.")))?;
             let size = entries[idx].size;
             let name = entries[idx].name.clone();
             let free = free_space(&a.handle.output_folder().to_path_buf());
             if free > 0 && free < size.min(300 * 1024 * 1024) {
-                return Err(err(format!("Nema dovoljno slobodnog prostora ({} MB).", free / (1024 * 1024))));
+                return Err(err(format!("{} ({} MB).", tr("Not enough free disk space", "Nema dovoljno slobodnog prostora"), free / (1024 * 1024))));
             }
             self.select_file(&a, idx, &files)?;
             // Početak i kraj fajla (MKV/MP4 zaglavlja) pre starta plejera
@@ -311,13 +313,16 @@ impl TorrentEngine {
                 }
                 let st = a.handle.stats();
                 if let Some(e) = st.error {
-                    return Err(err(format!("Greška torrenta: {e}")));
+                    return Err(err(format!("{}: {e}", tr("Torrent error", "Greška torrenta"))));
                 }
                 if st.progress_bytes != last_done {
                     last_done = st.progress_bytes;
                     last_progress = Instant::now();
                 } else if last_progress.elapsed() > Duration::from_millis(PRELOAD_STALL_MS) {
-                    return Err(err("Preuzimanje ne napreduje (nema aktivnih peer-ova). Probaj drugi izvor."));
+                    return Err(err(tr(
+                        "Download is not progressing (no active peers). Try another source.",
+                        "Preuzimanje ne napreduje (nema aktivnih peer-ova). Probaj drugi izvor.",
+                    )));
                 }
                 let _ = started;
                 on_status(status(Stage::Buffering, Some(&a), have as f64 / needed.len().max(1) as f64, Some(name.clone()), size));
@@ -346,7 +351,7 @@ impl TorrentEngine {
             }
         }
         let ses = self.ensure_session()?;
-        let dir = self.save_dir.lock().clone().ok_or_else(|| err("Engine nije inicijalizovan."))?.join(h);
+        let dir = self.save_dir.lock().clone().ok_or_else(|| err(crate::i18n::tr("Engine is not initialized.", "Engine nije inicijalizovan.")))?.join(h);
         let m = magnet(h, trackers, name);
         let opts = AddTorrentOptions { paused: true, overwrite: true, output_folder: Some(dir.to_string_lossy().into_owned()), ..Default::default() };
         let ses2 = ses.clone();
@@ -361,18 +366,22 @@ impl TorrentEngine {
             if started.elapsed() > Duration::from_millis(METADATA_TIMEOUT_MS) {
                 jh.abort();
                 self.maybe_idle();
-                return Err(err("Nema dovoljno peer-ova (torrent je možda mrtav). Probaj drugi izvor."));
+                return Err(err(crate::i18n::tr(
+                    "Not enough peers (torrent may be dead). Try another source.",
+                    "Nema dovoljno peer-ova (torrent je možda mrtav). Probaj drugi izvor.",
+                )));
             }
             on_status(TorrentStatus { stage: Stage::Metadata, peers: 0, seeds: 0, download_rate: 0, buffer_progress: 0.0, file_name: None, file_size: 0 });
             std::thread::sleep(Duration::from_millis(300));
         }
-        let resp = rt().block_on(jh).map_err(|_| err("Torrent nije moguće dodati."))?;
+        let add_fail = crate::i18n::tr("Could not add torrent.", "Torrent nije moguće dodati.");
+        let resp = rt().block_on(jh).map_err(|_| err(add_fail))?;
         let handle = match resp {
             Ok(AddTorrentResponse::Added(_, h)) | Ok(AddTorrentResponse::AlreadyManaged(_, h)) => h,
-            Ok(_) => return Err(err("Torrent nije moguće dodati.")),
+            Ok(_) => return Err(err(add_fail)),
             Err(e) => {
                 self.maybe_idle();
-                return Err(err(format!("Torrent nije moguće dodati: {e}")));
+                return Err(err(format!("{}: {e}", crate::i18n::tr("Could not add torrent", "Torrent nije moguće dodati"))));
             }
         };
         let a = Arc::new(Active {
@@ -396,7 +405,8 @@ impl TorrentEngine {
 
     /// Postavlja izabrani fajl: ostali se ne preuzimaju, od izabranog samo prozor na početku.
     fn select_file(&self, a: &Arc<Active>, idx: usize, files: &[FileInfo]) -> Result<(), TorrentError> {
-        let ses = self.st.lock().session.clone().ok_or_else(|| err("Sesija nije pokrenuta."))?;
+        use crate::i18n::tr;
+        let ses = self.st.lock().session.clone().ok_or_else(|| err(tr("Session is not started.", "Sesija nije pokrenuta.")))?;
         let f = &files[idx];
         let piece_len = a.handle.with_metadata(|m| m.info.lengths().default_piece_length() as u64).unwrap_or(16384);
         {
@@ -419,9 +429,9 @@ impl TorrentEngine {
         let only: HashSet<usize> = [idx].into_iter().collect();
         let first = a.sel.lock().first;
         apply_window(a, first, true);
-        rt().block_on(ses.update_only_files(&a.handle, &only)).map_err(|e| err(format!("Izbor fajla nije uspeo: {e}")))?;
+        rt().block_on(ses.update_only_files(&a.handle, &only)).map_err(|e| err(format!("{}: {e}", crate::i18n::tr("File selection failed", "Izbor fajla nije uspeo"))))?;
         if a.handle.is_paused() {
-            rt().block_on(ses.unpause(&a.handle)).map_err(|e| err(format!("Torrent nije pokrenut: {e}")))?;
+            rt().block_on(ses.unpause(&a.handle)).map_err(|e| err(format!("{}: {e}", crate::i18n::tr("Torrent failed to start", "Torrent nije pokrenut"))))?;
         }
         Ok(())
     }

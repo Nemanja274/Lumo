@@ -1,5 +1,6 @@
 // Izvori za epizodu (StreamsPage.qml).
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { BackButton } from "../widgets.slint";
 import { StreamsView } from "../lists.slint";
 import { Images } from "../images.slint";
@@ -102,7 +103,7 @@ export component StreamsPage inherits FocusScope {
         title := Text {
             x: 0;
             y: 0;
-            text: "Izvori";
+            text: Tr.t("Streams", "Izvori");
             color: Theme.text;
             font-size: Theme.sp(18);
             font-weight: 700;

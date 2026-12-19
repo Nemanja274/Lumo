@@ -359,6 +359,147 @@ static NAMES: [(&str, &str); 138] = [
     ("zul", "zulu"),
 ];
 
+static NAMES_EN: [(&str, &str); 138] = [
+    ("afr", "Afrikaans"),
+    ("aka", "Akan"),
+    ("amh", "Amharic"),
+    ("ara", "Arabic"),
+    ("asm", "Assamese"),
+    ("aze", "Azerbaijani"),
+    ("bak", "Bashkir"),
+    ("bel", "Belarusian"),
+    ("ben", "Bengali"),
+    ("bod", "Tibetan"),
+    ("bos", "Bosnian"),
+    ("bre", "Breton"),
+    ("bul", "Bulgarian"),
+    ("cat", "Catalan"),
+    ("ces", "Czech"),
+    ("che", "Chechen"),
+    ("chv", "Chuvash"),
+    ("ckb", "Central Kurdish"),
+    ("cmn", "Mandarin"),
+    ("cnr", "Montenegrin"),
+    ("cos", "Corsican"),
+    ("cym", "Welsh"),
+    ("dan", "Danish"),
+    ("deu", "German"),
+    ("ell", "Greek"),
+    ("eng", "English"),
+    ("epo", "Esperanto"),
+    ("est", "Estonian"),
+    ("eus", "Basque"),
+    ("ewe", "Ewe"),
+    ("fao", "Faroese"),
+    ("fas", "Persian"),
+    ("fil", "Filipino"),
+    ("fin", "Finnish"),
+    ("fra", "French"),
+    ("fry", "Western Frisian"),
+    ("gla", "Scottish Gaelic"),
+    ("gle", "Irish"),
+    ("glg", "Galician"),
+    ("guj", "Gujarati"),
+    ("hak", "Hakka Chinese"),
+    ("hat", "Haitian"),
+    ("hau", "Hausa"),
+    ("haw", "Hawaiian"),
+    ("heb", "Hebrew"),
+    ("her", "Herero"),
+    ("hin", "Hindi"),
+    ("hrv", "Croatian"),
+    ("hun", "Hungarian"),
+    ("hye", "Armenian"),
+    ("ibo", "Igbo"),
+    ("ind", "Indonesian"),
+    ("isl", "Icelandic"),
+    ("ita", "Italian"),
+    ("jav", "Javanese"),
+    ("jpn", "Japanese"),
+    ("kan", "Kannada"),
+    ("kas", "Kashmiri"),
+    ("kat", "Georgian"),
+    ("kaz", "Kazakh"),
+    ("khm", "Khmer"),
+    ("kin", "Kinyarwanda"),
+    ("kir", "Kyrgyz"),
+    ("kor", "Korean"),
+    ("kur", "Kurdish"),
+    ("lao", "Lao"),
+    ("lat", "Latin"),
+    ("lav", "Latvian"),
+    ("lin", "Lingala"),
+    ("lit", "Lithuanian"),
+    ("ltz", "Luxembourgish"),
+    ("mal", "Malayalam"),
+    ("mar", "Marathi"),
+    ("mkd", "Macedonian"),
+    ("mlg", "Malagasy"),
+    ("mlt", "Maltese"),
+    ("mol", "Moldavian"),
+    ("mon", "Mongolian"),
+    ("mri", "Maori"),
+    ("msa", "Malay"),
+    ("mya", "Burmese"),
+    ("nan", "Min Nan Chinese"),
+    ("nep", "Nepali"),
+    ("nld", "Dutch"),
+    ("nno", "Norwegian Nynorsk"),
+    ("nob", "Norwegian Bokmal"),
+    ("nor", "Norwegian"),
+    ("nya", "Nyanja"),
+    ("oci", "Occitan"),
+    ("ori", "Odia"),
+    ("orm", "Oromo"),
+    ("oss", "Ossetian"),
+    ("pan", "Punjabi"),
+    ("pol", "Polish"),
+    ("por", "Portuguese"),
+    ("pus", "Pashto"),
+    ("roh", "Romansh"),
+    ("rom", "Romany"),
+    ("ron", "Romanian"),
+    ("rus", "Russian"),
+    ("san", "Sanskrit"),
+    ("sin", "Sinhala"),
+    ("slk", "Slovak"),
+    ("slv", "Slovenian"),
+    ("smo", "Samoan"),
+    ("sna", "Shona"),
+    ("snd", "Sindhi"),
+    ("som", "Somali"),
+    ("sot", "Southern Sotho"),
+    ("spa", "Spanish"),
+    ("sqi", "Albanian"),
+    ("srp", "Serbian"),
+    ("sun", "Sundanese"),
+    ("swa", "Swahili"),
+    ("swe", "Swedish"),
+    ("tam", "Tamil"),
+    ("tat", "Tatar"),
+    ("tel", "Telugu"),
+    ("tgk", "Tajik"),
+    ("tgl", "Tagalog"),
+    ("tha", "Thai"),
+    ("tir", "Tigrinya"),
+    ("tsn", "Tswana"),
+    ("tuk", "Turkmen"),
+    ("tur", "Turkish"),
+    ("uig", "Uyghur"),
+    ("ukr", "Ukrainian"),
+    ("urd", "Urdu"),
+    ("uzb", "Uzbek"),
+    ("vie", "Vietnamese"),
+    ("wln", "Walloon"),
+    ("wol", "Wolof"),
+    ("xho", "Xhosa"),
+    ("yid", "Yiddish"),
+    ("yor", "Yoruba"),
+    ("yue", "Cantonese"),
+    ("zho", "Chinese"),
+    ("zul", "Zulu"),
+];
+
 fn find(t: &'static [(&'static str, &'static str)], k: &str) -> Option<&'static str> {
     t.binary_search_by(|(a, _)| (*a).cmp(k)).ok().map(|i| t[i].1)
 }
@@ -384,9 +525,10 @@ pub fn two_letter(three: &str) -> Option<&'static str> {
 pub fn display(code: Option<&str>) -> String {
     let n = norm(code);
     if n == "und" {
-        return "Nepoznat jezik".into();
+        return crate::i18n::tr("Unknown language", "Nepoznat jezik").into();
     }
-    match find(&NAMES, &n) {
+    let table = if crate::i18n::is_sr() { &NAMES } else { &NAMES_EN };
+    match find(table, &n) {
         Some(name) => {
             let mut ch = name.chars();
             match ch.next() {
@@ -403,12 +545,21 @@ mod tests {
     use super::*;
     #[test]
     fn codes() {
+        let _g = crate::i18n::TEST_LOCK.lock().unwrap();
+        assert!(NAMES.windows(2).all(|w| w[0].0 < w[1].0));
+        assert!(NAMES_EN.windows(2).all(|w| w[0].0 < w[1].0));
         assert_eq!(norm(Some("sr-Latn")), "srp");
         assert_eq!(norm(Some("scc")), "srp");
         assert_eq!(norm(Some("pt_BR")), "por");
         assert_eq!(norm(Some(" ")), "und");
+        crate::i18n::set_lang("en");
+        assert_eq!(display(Some("en")), "English");
+        assert_eq!(display(Some("sr")), "Serbian");
+        assert_eq!(display(None), "Unknown language");
+        crate::i18n::set_lang("sr");
         assert_eq!(display(Some("en")), "Engleski");
         assert_eq!(display(Some("xx")), "XX");
         assert_eq!(display(None), "Nepoznat jezik");
+        crate::i18n::set_lang("en");
     }
 }

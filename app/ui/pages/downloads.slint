@@ -1,5 +1,6 @@
 // Preuzimanja (DownloadsPage.qml): prvo ono što se preuzima, pa preuzete serije i filmovi.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Icon, BackButton, TvButton, ListCard } from "../widgets.slint";
 import { Images } from "../images.slint";
@@ -150,7 +151,7 @@ export component DownloadsPage inherits FocusScope {
             }
             Text {
                 vertical-alignment: center;
-                text: "Preuzimanja";
+                text: Tr.t("Downloads", "Preuzimanja");
                 color: Theme.text;
                 font-size: Theme.sp(App.phone ? 22 : 26);
             }
@@ -160,7 +161,7 @@ export component DownloadsPage inherits FocusScope {
             if !App.android: TvButton {
                 height: self.preferred-height;
                 y: (parent.height - self.height) / 2;
-                text: "Otvori folder";
+                text: Tr.t("Open folder", "Otvori folder");
                 icon: Icons.folder;
                 focused: DownloadsState.zone == 1;
                 clicked => { DownloadsState.open-folder(); }
@@ -199,7 +200,7 @@ export component DownloadsPage inherits FocusScope {
                     height: Theme.dp(38);
                     vertical-alignment: bottom;
                     text: r.group;
-                    color: r.group == "U toku" ? Theme.accent : Theme.text;
+                    color: r.group == Tr.t("In progress", "U toku") ? Theme.accent : Theme.text;
                     font-size: Theme.sp(17);
                     font-weight: 700;
                 }
@@ -218,7 +219,10 @@ export component DownloadsPage inherits FocusScope {
         x: list.x + Theme.dp(20);
         width: list.width - Theme.dp(40);
         y: list.y + (list.height - self.height) / 2;
-        text: "Još nema preuzetih videa.\nU listi izvora izaberi „Preuzmi“ (strelica na izvoru ili desni klik → Preuzmi).\nPreuzeto se pušta i bez interneta.";
+        text: Tr.t(
+            "No downloaded videos yet.\nPick \"Download\" in the sources list (download icon or right-click → Download).\nDownloaded videos play offline too.",
+            "Još nema preuzetih videa.\nU listi izvora izaberi „Preuzmi“ (strelica na izvoru ili desni klik → Preuzmi).\nPreuzeto se pušta i bez interneta."
+        );
         color: Theme.text2;
         font-size: Theme.sp(16);
         horizontal-alignment: center;

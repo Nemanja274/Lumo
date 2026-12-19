@@ -166,7 +166,7 @@ fn search(a: &App, raw: &str) {
         }
     }
     if n == 0 {
-        g.set_empty_text("Nijedan instalirani addon ne podržava pretragu.".into());
+        g.set_empty_text(lumo_core::i18n::tr("No installed addon supports search.", "Nijedan instalirani addon ne podržava pretragu.").into());
     }
     push_state(a);
 }
@@ -193,7 +193,8 @@ pub fn row_loaded(a: &App, res: Loaded) {
             }
             if a.search.borrow().rows.count() == 0 {
                 let q = a.search.borrow().last_query.clone();
-                a.ui().global::<SearchState>().set_empty_text(format!("Nema rezultata za „{q}“.").into());
+                let txt = if lumo_core::i18n::is_sr() { format!("Nema rezultata za „{q}“.") } else { format!("No results for \"{q}\".") };
+                a.ui().global::<SearchState>().set_empty_text(txt.into());
             }
         }
     }
@@ -220,7 +221,7 @@ fn item_menu(a: &App, i: usize, j: usize) {
     let Some((m, base)) = item(a, i, j) else { return };
     let (m2, b2) = (m.clone(), base.clone());
     let opts: Vec<(String, dialogs::Action)> = vec![
-        ("Otvori".into(), Box::new(move || crate::ui::detail::open(&app(), &m2, &b2, ""))),
+        (lumo_core::i18n::tr("Open", "Otvori").into(), Box::new(move || crate::ui::detail::open(&app(), &m2, &b2, ""))),
         menus::watchlist_option(&m, &base, None),
         menus::watched_option(&m, &base, None),
     ];

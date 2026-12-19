@@ -10,7 +10,7 @@ pub fn watchlist_option(m: &PItem, source: &str, on_changed: Option<fn()>) -> (S
     let m = m.clone();
     if a.core.watchlist.contains(&m.id) {
         return (
-            "Ukloni sa Moje liste".into(),
+            lumo_core::i18n::tr("Remove from My list", "Ukloni sa Moje liste").into(),
             Box::new(move || {
                 app().core.watchlist.remove(&m.id, true);
                 if let Some(f) = on_changed {
@@ -21,7 +21,7 @@ pub fn watchlist_option(m: &PItem, source: &str, on_changed: Option<fn()>) -> (S
     }
     let source = source.to_string();
     (
-        "Dodaj na Moju listu".into(),
+        lumo_core::i18n::tr("Add to My list", "Dodaj na Moju listu").into(),
         Box::new(move || {
             wl_add(&m, &source);
             if let Some(f) = on_changed {
@@ -60,16 +60,21 @@ pub fn watched_option(m: &PItem, source: &str, on_changed: Option<fn()>) -> (Str
     let source = source.to_string();
     if a.core.is_title_done(&m.id, &m.type_) {
         return (
-            "Označi kao neodgledano".into(),
+            lumo_core::i18n::tr("Mark as unwatched", "Označi kao neodgledano").into(),
             Box::new(move || {
                 if m.type_ == "movie" {
                     set_watched(&m, &source, false, on_changed);
                 } else {
-                    let msg = format!("Skinuti ✓ sa svih epizoda serije „{}“?", m.name);
-                    dialogs::confirm("Neodgledano", &msg, "Skini", move || set_watched(&m, &source, false, on_changed));
+                    use lumo_core::i18n::{is_sr, tr};
+                    let msg = if is_sr() {
+                        format!("Skinuti ✓ sa svih epizoda serije „{}“?", m.name)
+                    } else {
+                        format!("Remove ✓ from all episodes of \"{}\"?", m.name)
+                    };
+                    dialogs::confirm(tr("Unwatched", "Neodgledano"), &msg, tr("Remove", "Skini"), move || set_watched(&m, &source, false, on_changed));
                 }
             }),
         );
     }
-    ("Označi kao odgledano".into(), Box::new(move || set_watched(&m, &source, true, on_changed)))
+    (lumo_core::i18n::tr("Mark as watched", "Označi kao odgledano").into(), Box::new(move || set_watched(&m, &source, true, on_changed)))
 }

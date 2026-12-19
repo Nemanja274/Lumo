@@ -109,11 +109,13 @@ fn external_candidates() -> Vec<std::path::PathBuf> {
 }
 
 /// Poruka kad eksterni plejer nije pronađen.
-pub const NO_EXTERNAL: &str = if cfg!(target_os = "android") {
-    "Nije pronađen eksterni plejer (npr. VLC ili Just Player)."
-} else {
-    "Nije pronađen eksterni plejer (npr. mpv ili VLC)."
-};
+pub fn no_external() -> &'static str {
+    if cfg!(target_os = "android") {
+        lumo_core::i18n::tr("No external player found (e.g. VLC or Just Player).", "Nije pronađen eksterni plejer (npr. VLC ili Just Player).")
+    } else {
+        lumo_core::i18n::tr("No external player found (e.g. mpv or VLC).", "Nije pronađen eksterni plejer (npr. mpv ili VLC).")
+    }
+}
 
 pub fn open_external(url: &str, title: &str, headers: &[(String, String)]) -> bool {
     #[cfg(target_os = "android")]
@@ -195,7 +197,7 @@ pub fn play_action(core: &Core, ctx: &Ctx, s: &Stream, force_external: bool) -> 
     if let Some(r) = resolve(core, s) {
         if let (Some(url), true) = (&r.url, external) {
             if !open_external(url, &title, &r.headers) {
-                return PlayAction::Toast(NO_EXTERNAL.into());
+                return PlayAction::Toast(no_external().into());
             }
             return PlayAction::Nothing;
         }
@@ -205,7 +207,7 @@ pub fn play_action(core: &Core, ctx: &Ctx, s: &Stream, force_external: bool) -> 
     if let Some(h) = &s.info_hash {
         let magnet = format!("magnet:?xt=urn:btih:{h}&dn={}", lumo_core::http::enc(&title));
         if !open_url(&magnet) {
-            return PlayAction::Toast("Torrent engine nije dostupan.".into());
+            return PlayAction::Toast(lumo_core::i18n::tr("Torrent engine is unavailable.", "Torrent engine nije dostupan.").into());
         }
         return PlayAction::Nothing;
     }
@@ -215,11 +217,11 @@ pub fn play_action(core: &Core, ctx: &Ctx, s: &Stream, force_external: bool) -> 
     }
     if let Some(e) = &s.external_url {
         if !e.starts_with("http") || !open_url(e) {
-            return PlayAction::Toast("Ovaj link nije moguće otvoriti.".into());
+            return PlayAction::Toast(lumo_core::i18n::tr("This link cannot be opened.", "Ovaj link nije moguće otvoriti.").into());
         }
         return PlayAction::Nothing;
     }
-    PlayAction::Toast("Izvor nije podržan.".into())
+    PlayAction::Toast(lumo_core::i18n::tr("Unsupported stream source.", "Izvor nije podržan.").into())
 }
 
 /// Izvršava odluku: poruka ili plejer.
@@ -241,19 +243,20 @@ pub fn local_stream(path: &str) -> Stream {
     if size > 0 {
         hints["videoSize"] = Value::from(size);
     }
-    Stream::new(json!({ "url": path, "name": "Preuzeto", "description": name, "behaviorHints": hints }), "Preuzeto")
+    let dl_label = lumo_core::i18n::tr("Downloaded", "Preuzeto");
+    Stream::new(json!({ "url": path, "name": dl_label, "description": name, "behaviorHints": hints }), dl_label)
 }
 
 /// Puštanje preuzetog fajla (bez interneta i bez liste izvora).
 pub fn play_local(a: &App, ctx: &Ctx) {
     let Some(path) = a.core.downloads.local_path(&ctx.video_id) else {
-        a.toast("Preuzeti fajl nije pronađen.");
+        a.toast(lumo_core::i18n::tr("Downloaded file not found.", "Preuzeti fajl nije pronađen."));
         return;
     };
     // Android: drugi programi ne mogu da čitaju fajlove aplikacije -> uvek ugrađeni plejer
     if a.core.prefs.external_player() && !cfg!(target_os = "android") {
         if !open_external(&path, &display_title(ctx), &[]) {
-            a.toast(NO_EXTERNAL);
+            a.toast(no_external());
         }
         return;
     }
@@ -292,11 +295,18 @@ pub fn download_start(core: &Core, ctx: &Ctx, s: &Stream) -> (bool, String) {
         } else {
             url = resolve(core, s).and_then(|r| r.url);
             if url.is_none() {
-                return (false, "Torrent engine nije dostupan.".into());
+                return (false, lumo_core::i18n::tr("Torrent engine is unavailable.", "Torrent engine nije dostupan.").into());
             }
         }
     } else if url.is_none() {
-        return (false, "Ovaj izvor ne može da se preuzme (nije direktan link ni torrent).".into());
+        return (
+            false,
+            lumo_core::i18n::tr(
+                "This source cannot be downloaded (not a direct link or torrent).",
+                "Ovaj izvor ne može da se preuzme (nije direktan link ni torrent).",
+            )
+            .into(),
+        );
     }
     let type_ = if ctx.type_.is_empty() { "movie".to_string() } else { ctx.type_.clone() };
     let (season, episode, title) = if type_ != "movie" { episode_info(core, ctx) } else { (-1, -1, String::new()) };
@@ -330,14 +340,15 @@ pub fn download_start(core: &Core, ctx: &Ctx, s: &Stream) -> (bool, String) {
 
 /// Stanje preuzimanja za prikaz (_dl_status).
 pub fn dl_status(i: &DlItem) -> String {
+    use lumo_core::i18n::{is_sr, tr};
     let p = i.progress();
     let pct = if p >= 0.0 { format!("{} %", (p * 100.0) as i64) } else { String::new() };
     match i.state.as_str() {
         dl::DONE => {
             if !Path::new(&i.path).exists() {
-                return "Nije dostupno (disk nije povezan ili je folder obrisan)".into();
+                return tr("Unavailable (drive disconnected or folder deleted)", "Nije dostupno (disk nije povezan ili je folder obrisan)").into();
             }
-            format!("Preuzeto · {}", dl::human_size(i.size.max(0) as u64))
+            format!("{} · {}", tr("Downloaded", "Preuzeto"), dl::human_size(i.size.max(0) as u64))
         }
         dl::RUNNING => {
             if !i.phase.is_empty() {
@@ -345,31 +356,35 @@ pub fn dl_status(i: &DlItem) -> String {
             }
             let mut parts = vec![if pct.is_empty() { dl::human_size(i.done.max(0) as u64) } else { pct }];
             if i.size > 0 {
-                parts.push(format!("{} od {}", dl::human_size(i.done.max(0) as u64), dl::human_size(i.size as u64)));
+                parts.push(format!("{} {} {}", dl::human_size(i.done.max(0) as u64), tr("of", "od"), dl::human_size(i.size as u64)));
             }
             if i.speed > 0 {
                 parts.push(format!("{}/s", dl::human_size(i.speed as u64)));
             }
             if i.kind == "torrent" {
-                parts.push(format!("peer-ova: {}", i.peers));
+                parts.push(if is_sr() { format!("peer-ova: {}", i.peers) } else { format!("peers: {}", i.peers) });
             }
-            format!("Preuzimanje {}", parts.join(" · "))
+            format!("{} {}", tr("Downloading", "Preuzimanje"), parts.join(" · "))
         }
         dl::QUEUED => {
             if i.done > 0 && !pct.is_empty() {
-                format!("Na čekanju · {pct}")
+                format!("{} · {pct}", tr("Queued", "Na čekanju"))
             } else {
-                "Na čekanju".into()
+                tr("Queued", "Na čekanju").into()
             }
         }
         dl::PAUSED => {
             if pct.is_empty() {
-                "Pauzirano".into()
+                tr("Paused", "Pauzirano").into()
             } else {
-                format!("Pauzirano · {pct}")
+                format!("{} · {pct}", tr("Paused", "Pauzirano"))
             }
         }
-        _ => format!("Greška: {}", if i.error.is_empty() { "preuzimanje nije uspelo" } else { &i.error }),
+        _ => format!(
+            "{}: {}",
+            tr("Error", "Greška"),
+            if i.error.is_empty() { tr("download failed", "preuzimanje nije uspelo") } else { &i.error }
+        ),
     }
 }
 

@@ -2,7 +2,7 @@
 //! Zamena za ui/backend.py + Main.qml (navigacija, dijalozi, poruke, prozor).
 
 use crate::ui::dialogs::Dialogs;
-use crate::{App as AppGlobal, Keys, MainWindow, Page, Theme};
+use crate::{App as AppGlobal, Keys, MainWindow, Page, Theme, Tr};
 use indexmap::IndexMap;
 use lumo_core::addon::{self, store::AddonStore, Meta};
 use lumo_core::downloads::Downloads;
@@ -576,7 +576,7 @@ impl App {
         LAST.with(|l| l.set(Some((now, n))));
         let first = active.first();
         let title = match first {
-            None => "Preuzimanje".to_string(),
+            None => lumo_core::i18n::tr("Download", "Preuzimanje").to_string(),
             Some(f) if n == 1 => {
                 if f.type_ == "movie" {
                     f.name.clone()
@@ -584,13 +584,13 @@ impl App {
                     format!("{} · {}", f.name, f.label.split(" · ").next().unwrap_or(""))
                 }
             }
-            Some(_) => format!("Preuzimanja: {n}"),
+            Some(_) => format!("{}: {n}", lumo_core::i18n::tr("Downloads", "Preuzimanja")),
         };
         let total: i64 = active.iter().map(|i| i.size.max(0)).sum();
         let done: i64 = active.iter().map(|i| i.done.max(0)).sum();
         let pct = if total > 0 { ((done * 100) / total).clamp(0, 100) as i32 } else { -1 };
         let speed: i64 = active.iter().map(|i| i.speed).sum();
-        let mut text = if pct >= 0 { format!("{pct} %") } else { "Pokretanje…".to_string() };
+        let mut text = if pct >= 0 { format!("{pct} %") } else { lumo_core::i18n::tr("Starting…", "Pokretanje…").to_string() };
         if speed > 0 {
             text.push_str(&format!(" · {}/s", dl::human_size(speed as u64)));
         }
@@ -779,6 +779,7 @@ pub fn start(ui: &MainWindow, core: Arc<Core>) -> Rc<App> {
     g.set_android(android_ui());
     g.on_back(|| app().back());
     g.on_size_changed(|w, h| app().size_changed(w, h));
+    ui.global::<Tr>().set_sr(lumo_core::i18n::is_sr());
     ui.global::<Theme>().set_ultra(core.prefs.ultra_performance());
     if core.prefs.ultra_performance() {
         crate::ui::images::set_low_memory(true);
@@ -834,7 +835,10 @@ pub fn start(ui: &MainWindow, core: Arc<Core>) -> Rc<App> {
             crate::ui::calendar::sync_applied(&a);
             crate::ui::settings::rev_changed(&a);
             if restored {
-                a.toast("Moja lista i istorija gledanja su vraćene sa Stremio naloga (lokalni podaci su bili oštećeni ili je odjednom nestalo više stavki).");
+                a.toast(lumo_core::i18n::tr(
+                    "My list and watch history were restored from your Stremio account (local data was corrupted or many items disappeared at once).",
+                    "Moja lista i istorija gledanja su vraćene sa Stremio naloga (lokalni podaci su bili oštećeni ili je odjednom nestalo više stavki).",
+                ));
             }
         });
     });

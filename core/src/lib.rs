@@ -7,6 +7,7 @@ pub mod downloads;
 pub mod durable;
 pub mod genres;
 pub mod http;
+pub mod i18n;
 pub mod json;
 pub mod lang;
 pub mod library;

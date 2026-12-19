@@ -646,7 +646,7 @@ fn make_backend() -> Box<dyn Backend> {
     }
     #[cfg(all(unix, not(target_os = "android")))]
     {
-        return Box::new(Linux { app: "Lumo".into(), reason: "Gledanje videa".into(), bus: None, tokens: vec![], periodic: false, name: String::new(), x11: None });
+        return Box::new(Linux { app: "Lumo".into(), reason: crate::i18n::tr("Watching video", "Gledanje videa").into(), bus: None, tokens: vec![], periodic: false, name: String::new(), x11: None });
     }
     #[allow(unreachable_code)]
     Box::new(Hooked { on: false })

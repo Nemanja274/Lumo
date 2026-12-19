@@ -1,5 +1,6 @@
 // Pretraga (SearchPage.qml): redovi iz svih kataloga koji podržavaju pretragu.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { BackButton } from "../widgets.slint";
 import { LumoField } from "../dialogs.slint";
 import { RowsView } from "../rows.slint";
@@ -62,7 +63,7 @@ export component SearchPage inherits FocusScope {
             clicked => { SearchState.back(); }
         }
         field := LumoField {
-            placeholder: "Pretraži filmove i serije…";
+            placeholder: Tr.t("Search movies and series…", "Pretraži filmove i serije…");
             text <=> SearchState.query;
             edited(t) => { SearchState.edited(t); }
             accepted => { SearchState.accepted(); }

@@ -746,7 +746,12 @@ impl SyncTracker {
         }
 
         if !self.locked {
-            self.status = if self.c_blocks.len() < 3 { "slušam govor…" } else { "proveravam…" }.to_string();
+            self.status = if self.c_blocks.len() < 3 {
+            crate::i18n::tr("listening to speech…", "slušam govor…")
+        } else {
+            crate::i18n::tr("checking…", "proveravam…")
+        }
+        .to_string();
             return None;
         }
         self.backtrace();
@@ -902,7 +907,7 @@ impl SyncTracker {
         self.locked = true;
         self.restored = true;
         self.status.clear();
-        self.last_reason = "zapamćena mapa".into();
+        self.last_reason = crate::i18n::tr("saved map", "zapamćena mapa").into();
         self.publish();
         self.publish_shared();
         true

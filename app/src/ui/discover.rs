@@ -90,7 +90,15 @@ impl Discover {
         }
         let mut out = vec![];
         if !c.genre_required {
-            out.push((String::new(), if c.years { "Sve godine".into() } else { "Svi žanrovi".into() }));
+            out.push((
+                String::new(),
+                if c.years {
+                    lumo_core::i18n::tr("All years", "Sve godine")
+                } else {
+                    lumo_core::i18n::tr("All genres", "Svi žanrovi")
+                }
+                .into(),
+            ));
         }
         out.extend(c.genres.iter().cloned());
         out
@@ -316,7 +324,11 @@ fn reload(a: &App) {
         d.current = 0;
         d.top_seq += 1;
         d.message = if d.types.is_empty() {
-            "Nijedan instaliran addon nema katalog za istraživanje.\nDodaj Cinemeta ili drugi addon sa katalozima.".into()
+            lumo_core::i18n::tr(
+                "No installed addon has a discoverable catalog.\nAdd Cinemeta or another catalog addon.",
+                "Nijedan instaliran addon nema katalog za istraživanje.\nDodaj Cinemeta ili drugi addon sa katalozima.",
+            )
+            .into()
         } else {
             String::new()
         };
@@ -366,7 +378,11 @@ fn load(a: &App, more: bool) {
                     Err(()) => {
                         d.has_more = false;
                         if d.items.is_empty() {
-                            d.message = "Katalog trenutno nije dostupan.\nProveri internet ili izaberi drugi katalog.".into();
+                            d.message = lumo_core::i18n::tr(
+                                "Catalog is currently unavailable.\nCheck your internet connection or pick another catalog.",
+                                "Katalog trenutno nije dostupan.\nProveri internet ili izaberi drugi katalog.",
+                            )
+                            .into();
                         }
                     }
                     Ok(arr) => {
@@ -374,7 +390,7 @@ fn load(a: &App, more: bool) {
                         if arr.is_empty() {
                             d.has_more = false;
                             if d.items.is_empty() {
-                                d.message = "Nema naslova za ovaj izbor.".into();
+                                d.message = lumo_core::i18n::tr("No titles found for this selection.", "Nema naslova za ovaj izbor.").into();
                             }
                         } else {
                             let mut seen: std::collections::HashSet<String> = d.items.iter().map(|x| x.id.clone()).collect();
@@ -439,7 +455,7 @@ fn item_menu(a: &App, i: usize) {
     let Some((m, src)) = item(a, i) else { return };
     let (m2, s2) = (m.clone(), src.clone());
     let opts: Vec<(String, Action)> = vec![
-        ("Otvori".into(), Box::new(move || crate::ui::detail::open(&app(), &m2, &s2, ""))),
+        (lumo_core::i18n::tr("Open", "Otvori").into(), Box::new(move || crate::ui::detail::open(&app(), &m2, &s2, ""))),
         menus::watchlist_option(&m, &src, None),
         menus::watched_option(&m, &src, None),
     ];

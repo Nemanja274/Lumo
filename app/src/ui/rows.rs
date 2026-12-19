@@ -98,7 +98,7 @@ impl Rows {
             key: r.key.as_str().into(),
             title: r.title.as_str().into(),
             kind: r.kind.code().into(),
-            status: if r.items.is_empty() && !r.loaded { "Učitavanje…".into() } else { "".into() },
+            status: if r.items.is_empty() && !r.loaded { lumo_core::i18n::tr("Loading…", "Učitavanje…").into() } else { "".into() },
             items: ModelRc::from(r.model.clone()),
             focus: r.focus,
         }

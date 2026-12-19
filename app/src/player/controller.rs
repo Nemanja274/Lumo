@@ -13,9 +13,10 @@ use crate::ui::playback::{self, display_title, Ctx};
 use crate::{MainWindow, Page};
 use lumo_core::addon::{Meta, Stream, SubtitleRef, Video};
 use lumo_core::awake::ScreenAwake;
+use lumo_core::i18n::{is_sr, tr};
 use lumo_core::lang;
 use lumo_core::library::{is_finished, Entry};
-use lumo_core::prefs::{INTRO_AUTO, INTRO_OFF, SUB_SIZES, SUB_SIZE_NAMES};
+use lumo_core::prefs::{sub_size_names, INTRO_AUTO, INTRO_OFF, SUB_SIZES};
 use lumo_core::subs::intro::{Db, SeriesResult};
 use lumo_core::subs::intro_service::{self, IntroSession};
 use lumo_core::subs::subtitles::{self as subtitles, SubtitleTrack};
@@ -35,7 +36,13 @@ const AUTO_TICK_MS: u64 = 1_000;
 const SYNC_SAVE_EVERY: Duration = Duration::from_secs(30);
 const ANALYSIS_MIN_CACHE_MS: i64 = 10_000;
 
-pub const RESIZE_NAMES: [&str; 3] = ["Uklopi", "Uvećaj (bez crnih ivica)", "Razvuci"];
+pub fn resize_names() -> [&'static str; 3] {
+    if is_sr() {
+        ["Uklopi", "Uvećaj (bez crnih ivica)", "Razvuci"]
+    } else {
+        ["Fit", "Zoom (no black bars)", "Stretch"]
+    }
+}
 
 // id-jevi posmatranih svojstava
 const P_TIME: u64 = 1;
@@ -474,14 +481,20 @@ impl Player {
             return true;
         }
         if let Some(e) = self.mpv_failed.clone() {
-            self.fatal("Plejer (libmpv) nije dostupan", &format!("{e}\n\n{}", super::mpv::missing_help()));
+            self.fatal(
+                tr("Player (libmpv) is not available", "Plejer (libmpv) nije dostupan"),
+                &format!("{e}\n\n{}", super::mpv::missing_help()),
+            );
             return false;
         }
         let m = match Mpv::create() {
             Ok(m) => m,
             Err(e) => {
                 self.mpv_failed = Some(e.clone());
-                self.fatal("Plejer (libmpv) nije dostupan", &format!("{e}\n\n{}", super::mpv::missing_help()));
+                self.fatal(
+                    tr("Player (libmpv) is not available", "Plejer (libmpv) nije dostupan"),
+                    &format!("{e}\n\n{}", super::mpv::missing_help()),
+                );
                 return false;
             }
         };
@@ -544,7 +557,7 @@ impl Player {
         }
         if let Err(e) = m.initialize() {
             self.mpv_failed = Some(e.clone());
-            self.fatal("Plejer (libmpv) nije moguće pokrenuti", &e);
+            self.fatal(tr("Unable to start player (libmpv)", "Plejer (libmpv) nije moguće pokrenuti"), &e);
             return false;
         }
         use mpv::{FMT_DOUBLE, FMT_FLAG, FMT_INT64, FMT_NODE};
@@ -911,7 +924,7 @@ impl Player {
     fn fatal(&mut self, title: &str, message: &str) {
         let (t, m) = (title.to_string(), message.to_string());
         later(move || {
-            dialogs::message_buttons(&t, &m, vec![("Nazad".into(), Some(Box::new(request_close) as Action))]);
+            dialogs::message_buttons(&t, &m, vec![(tr("Back", "Nazad").into(), Some(Box::new(request_close) as Action))]);
         });
     }
 
@@ -999,13 +1012,13 @@ impl Player {
         let _ = m.set_str("start", &if start_pos > 0 { format!("{:.3}", start_pos as f64 / 1000.0) } else { "none".into() });
         let _ = m.set_flag("pause", false);
         if let Err(e) = m.command(&["loadfile", &url, "replace"]) {
-            self.fatal("Greška pri reprodukciji", &e);
+            self.fatal(tr("Playback error", "Greška pri reprodukciji"), &e);
             return;
         }
         self.update_buffering();
         self.start_intro();
         if new_stream && start_pos > 0 {
-            self.show_hint(&format!("Nastavljam od {}", format_time(start_pos)), 2_500, false);
+            self.show_hint(&format!("{} {}", tr("Resuming from", "Nastavljam od"), format_time(start_pos)), 2_500, false);
         }
         if new_stream {
             self.load_subtitle_list();
@@ -1060,7 +1073,7 @@ impl Player {
         self.title = self.ctx.name.clone();
         self.subtitle = self.ctx.label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| s.name.clone().unwrap_or_default().replace('\n', " "));
         self.buffering = true;
-        self.torrent_status = "Pokrećem torrent…".into();
+        self.torrent_status = tr("Starting torrent…", "Pokrećem torrent…").into();
         self.changed();
         let trackers: Vec<String> = s.sources.iter().filter_map(|x| x.strip_prefix("tracker:")).map(String::from).collect();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1097,8 +1110,8 @@ impl Player {
                         later(move || {
                             dialogs::message_buttons(
                                 "Torrent",
-                                if msg.is_empty() { "Torrent nije moguće pokrenuti." } else { &msg },
-                                vec![("Nazad".into(), Some(Box::new(request_close) as Action))],
+                                if msg.is_empty() { tr("Unable to start torrent.", "Torrent nije moguće pokrenuti.") } else { &msg },
+                                vec![(tr("Back", "Nazad").into(), Some(Box::new(request_close) as Action))],
                             )
                         });
                     }
@@ -1123,15 +1136,20 @@ impl Player {
             self.stats_tick();
         }
         if prepared.free_bytes > 0 && prepared.free_bytes < prepared.size {
-            self.show_hint(
-                &format!(
+            let warn = if is_sr() {
+                format!(
                     "Malo mesta na disku: video ima {}, slobodno {}. Reprodukcija može da stane pre kraja — izaberi manji izvor.",
                     format_size(prepared.size),
                     format_size(prepared.free_bytes)
-                ),
-                9_000,
-                true,
-            );
+                )
+            } else {
+                format!(
+                    "Low disk space: video is {}, {} free. Playback may stop before the end — choose a smaller source.",
+                    format_size(prepared.size),
+                    format_size(prepared.free_bytes)
+                )
+            };
+            self.show_hint(&warn, 9_000, true);
         }
         let url = torrent::server::server().url(&prepared.hash, prepared.file_index, false);
         let playable = s.with_url(&url);
@@ -1142,9 +1160,9 @@ impl Player {
             self.focus = Focus::Finish;
             self.changed();
             self.update_awake();
-            self.show_hint("Pušta se u eksternom plejeru", 8_000, true);
+            self.show_hint(tr("Playing in external player", "Pušta se u eksternom plejeru"), 8_000, true);
             if !playback::open_external(&url, &display_title(&self.ctx), &[]) {
-                self.show_hint(playback::NO_EXTERNAL, 6_000, true);
+                self.show_hint(playback::no_external(), 6_000, true);
             }
             return;
         }
@@ -1157,16 +1175,26 @@ impl Player {
         }
         let speed = format_speed(st.download_rate);
         let t = match st.stage {
-            Stage::Starting => "Pokrećem torrent…".to_string(),
-            Stage::Metadata => format!("Tražim peer-ove…  {} povezano  ·  {speed}", st.peers),
+            Stage::Starting => tr("Starting torrent…", "Pokrećem torrent…").to_string(),
+            Stage::Metadata => {
+                if is_sr() {
+                    format!("Tražim peer-ove…  {} povezano  ·  {speed}", st.peers)
+                } else {
+                    format!("Finding peers…  {} connected  ·  {speed}", st.peers)
+                }
+            }
             Stage::Buffering => {
-                let mut t = format!("Baferujem {}%  ·  {} peer-a  ·  {speed}", (st.buffer_progress * 100.0) as i64, st.peers);
+                let mut t = if is_sr() {
+                    format!("Baferujem {}%  ·  {} peer-a  ·  {speed}", (st.buffer_progress * 100.0) as i64, st.peers)
+                } else {
+                    format!("Buffering {}%  ·  {} peers  ·  {speed}", (st.buffer_progress * 100.0) as i64, st.peers)
+                };
                 if let Some(n) = &st.file_name {
                     t.push_str(&format!("\n{n}  ({})", format_size(st.file_size)));
                 }
                 t
             }
-            Stage::Ready => "Pokrećem reprodukciju…".into(),
+            Stage::Ready => tr("Starting playback…", "Pokrećem reprodukciju…").into(),
         };
         self.torrent_status = t;
         self.changed();
@@ -1183,7 +1211,11 @@ impl Player {
             return;
         };
         if let Some(st) = torrent::engine().status(&h) {
-            self.torrent_status = format!("Baferujem  ·  {} peer-a  ·  {}", st.peers, format_speed(st.download_rate));
+            self.torrent_status = if is_sr() {
+                format!("Baferujem  ·  {} peer-a  ·  {}", st.peers, format_speed(st.download_rate))
+            } else {
+                format!("Buffering  ·  {} peers  ·  {}", st.peers, format_speed(st.download_rate))
+            };
             self.changed();
         }
     }
@@ -1220,7 +1252,11 @@ impl Player {
             return;
         };
         if let Some(st) = torrent::engine().status(&h) {
-            self.stats = format!("{}  ·  {} peer-a", format_speed(st.download_rate), st.peers);
+            self.stats = if is_sr() {
+                format!("{}  ·  {} peer-a", format_speed(st.download_rate), st.peers)
+            } else {
+                format!("{}  ·  {} peers", format_speed(st.download_rate), st.peers)
+            };
             self.changed();
         }
     }
@@ -1281,7 +1317,10 @@ impl Player {
         // prekid pre kraja nije "odgledano": pamti se stvarno mesto i nudi se ponovni pokušaj
         if self.ended_early() {
             self.save_progress(-1);
-            self.show_play_error("Veza sa izvorom je prekinuta pre kraja videa (link je možda istekao ili nema mreže).");
+            self.show_play_error(tr(
+                "Connection to the source was lost before the end of the video (the link may have expired or the network dropped).",
+                "Veza sa izvorom je prekinuta pre kraja videa (link je možda istekao ili nema mreže).",
+            ));
             return;
         }
         if dur > 0 {
@@ -1301,25 +1340,32 @@ impl Player {
         self.buffering = false;
         self.changed();
         let msg = match err {
-            -13 => "Video nije moguće učitati (link je možda istekao ili nema mreže).".to_string(),
-            -17 => "Format fajla nije podržan.".into(),
-            -16 => "U fajlu nema ničeg za reprodukciju.".into(),
-            -14 | -15 => "Video ili zvuk nije moguće prikazati na ovom uređaju.".into(),
-            _ => format!("Greška {err}"),
+            -13 => tr(
+                "Unable to load video (the link may have expired or there is no network connection).",
+                "Video nije moguće učitati (link je možda istekao ili nema mreže).",
+            )
+            .to_string(),
+            -17 => tr("File format is not supported.", "Format fajla nije podržan.").into(),
+            -16 => tr("Nothing playable found in this file.", "U fajlu nema ničeg za reprodukciju.").into(),
+            -14 | -15 => tr("Unable to play video or audio on this device.", "Video ili zvuk nije moguće prikazati na ovom uređaju.").into(),
+            _ => format!("{} {err}", tr("Error", "Greška")),
         };
         self.show_play_error(&msg);
     }
 
     fn show_play_error(&mut self, msg: &str) {
-        let text = format!("{msg}\n\nProbaj ponovo, drugi izvor ili eksterni plejer.");
+        let text = format!(
+            "{msg}\n\n{}",
+            tr("Try again, pick another source, or use an external player.", "Probaj ponovo, drugi izvor ili eksterni plejer.")
+        );
         later(move || {
             dialogs::message_buttons(
-                "Greška pri reprodukciji",
+                tr("Playback error", "Greška pri reprodukciji"),
                 &text,
                 vec![
-                    ("Nazad".into(), Some(Box::new(request_close) as Action)),
-                    ("Eksterni plejer".into(), Some(Box::new(|| with_player(|p| p.open_external())) as Action)),
-                    ("Ponovo".into(), Some(Box::new(|| with_player(|p| p.retry())) as Action)),
+                    (tr("Back", "Nazad").into(), Some(Box::new(request_close) as Action)),
+                    (tr("External player", "Eksterni plejer").into(), Some(Box::new(|| with_player(|p| p.open_external())) as Action)),
+                    (tr("Retry", "Ponovo").into(), Some(Box::new(|| with_player(|p| p.retry())) as Action)),
                 ],
             )
         });
@@ -1450,9 +1496,10 @@ impl Player {
     }
 
     pub fn cycle_resize(&mut self) {
-        self.resize_idx = (self.resize_idx + 1) % RESIZE_NAMES.len();
+        let names = resize_names();
+        self.resize_idx = (self.resize_idx + 1) % names.len();
         self.apply_resize();
-        self.show_hint(RESIZE_NAMES[self.resize_idx], 2_500, true);
+        self.show_hint(names[self.resize_idx], 2_500, true);
         self.changed();
     }
 
@@ -1497,7 +1544,7 @@ impl Player {
         }
         self.volume = v;
         self.core.prefs.set_volume(v);
-        self.show_hint(&format!("Jačina zvuka: {v}%"), 1_200, true);
+        self.show_hint(&format!("{}: {v}%", tr("Volume", "Jačina zvuka")), 1_200, true);
         self.changed();
     }
 
@@ -1505,7 +1552,11 @@ impl Player {
         let Some(m) = self.mpv.clone() else { return };
         let now = !m.get_flag("mute").unwrap_or(false);
         let _ = m.set_flag("mute", now);
-        let t = if now { "Zvuk isključen".to_string() } else { format!("Jačina zvuka: {}%", self.volume) };
+        let t = if now {
+            tr("Muted", "Zvuk isključen").to_string()
+        } else {
+            format!("{}: {}%", tr("Volume", "Jačina zvuka"), self.volume)
+        };
         self.show_hint(&t, 1_200, true);
     }
 
@@ -1514,7 +1565,7 @@ impl Player {
         let Some(url) = s.url.clone() else { return };
         self.pause();
         if !playback::open_external(&url, &display_title(&self.ctx), &s.headers) {
-            self.show_hint(playback::NO_EXTERNAL, 6_000, true);
+            self.show_hint(playback::no_external(), 6_000, true);
         }
     }
 
@@ -1545,7 +1596,7 @@ impl Player {
 
     pub fn play_next(&mut self) {
         if let Some(n) = self.next_video() {
-            self.play_episode(n, "Sledeća epizoda");
+            self.play_episode(n, tr("Next episode", "Sledeća epizoda"));
         }
     }
 
@@ -1649,12 +1700,12 @@ impl Player {
     pub fn show_episodes(&mut self) {
         let m = self.meta.clone().or_else(|| self.core.cache_get(&format!("{}:{}", self.ctx.type_, self.ctx.meta_id)));
         let Some(m) = m else {
-            self.show_hint("Učitavam listu epizoda…", 2_500, true);
+            self.show_hint(tr("Loading episode list…", "Učitavam listu epizoda…"), 2_500, true);
             self.load_meta();
             return;
         };
         if m.ordered_videos().is_empty() {
-            self.show_hint("Nema liste epizoda", 2_500, true);
+            self.show_hint(tr("No episode list", "Nema liste epizoda"), 2_500, true);
             return;
         }
         self.meta = Some(m.clone());
@@ -1667,7 +1718,7 @@ impl Player {
         }
         let Some(m) = self.meta.clone() else { return };
         if let Some(v) = m.videos.iter().find(|x| x.id == video_id).cloned() {
-            self.play_episode(v, "Pušta se");
+            self.play_episode(v, tr("Playing", "Pušta se"));
         }
     }
 
@@ -1831,8 +1882,12 @@ impl Player {
                                 p.start_auto_sync();
                             }
                             if announce {
-                                let auto = if p.core.prefs.auto_sub_sync() { "  ·  auto-sinhronizacija sluša govor…" } else { "" };
-                                let t = format!("Titl: {} · {}{auto}", lang::display(Some(&r.lang)), r.origin);
+                                let auto = if p.core.prefs.auto_sub_sync() {
+                                    tr("  ·  auto-sync listening to speech…", "  ·  auto-sinhronizacija sluša govor…")
+                                } else {
+                                    ""
+                                };
+                                let t = format!("{}: {} · {}{auto}", tr("Subtitles", "Titl"), lang::display(Some(&r.lang)), r.origin);
                                 p.show_hint(&t, if auto.is_empty() { 2_500 } else { 4_000 }, false);
                             }
                             timer_repeat(&p.timers.sub, 100, |p| p.sub_tick());
@@ -1841,7 +1896,7 @@ impl Player {
                         }
                         _ => {
                             p.current_sub_ref = None;
-                            p.show_hint("Titl nije moguće učitati — izaberi drugi", 2_500, true);
+                            p.show_hint(tr("Unable to load subtitles — choose another", "Titl nije moguće učitati — izaberi drugi"), 2_500, true);
                         }
                     }
                 })
@@ -1908,14 +1963,24 @@ impl Player {
         let subs = self.sub_tracks();
         let embedded_on = subs.iter().any(|t| t.get("selected").and_then(|v| v.as_bool()).unwrap_or(false));
         options.push((
-            format!("{}Isključeni", if self.current_sub_ref.is_none() && !embedded_on { "✓ " } else { "" }),
+            format!("{}{}", if self.current_sub_ref.is_none() && !embedded_on { "✓ " } else { "" }, tr("Off", "Isključeni")),
             Box::new(|| with_player(|p| p.disable_subs())),
         ));
-        let size = self.core.prefs.sub_size().min(SUB_SIZE_NAMES.len() - 1);
-        options.push((format!("Aa  Veličina titla · {}", SUB_SIZE_NAMES[size]), Box::new(|| with_player(|p| p.show_sub_size_dialog()))));
-        options.push((format!("Auto-sinhronizacija · {}", self.auto_sync_label()), Box::new(|| with_player(|p| p.toggle_auto_sync()))));
+        let size_names = sub_size_names();
+        let size = self.core.prefs.sub_size().min(size_names.len() - 1);
+        options.push((
+            format!("Aa  {} · {}", tr("Subtitle size", "Veličina titla"), size_names[size]),
+            Box::new(|| with_player(|p| p.show_sub_size_dialog())),
+        ));
+        options.push((
+            format!("{} · {}", tr("Auto-sync", "Auto-sinhronizacija"), self.auto_sync_label()),
+            Box::new(|| with_player(|p| p.toggle_auto_sync())),
+        ));
         if self.current_sub_ref.is_some() {
-            options.push((format!("⏱ Sinhronizacija ({})", self.offset_label()), Box::new(|| later(open_sync_dialog))));
+            options.push((
+                format!("⏱ {} ({})", tr("Sync", "Sinhronizacija"), self.offset_label()),
+                Box::new(|| later(open_sync_dialog)),
+            ));
         }
         for (i, t) in subs.iter().enumerate() {
             let mut parts: Vec<String> = vec![];
@@ -1929,10 +1994,13 @@ impl Player {
                     parts.push(d);
                 }
             }
-            let label = if parts.is_empty() { format!("Titl {}", i + 1) } else { parts.join(" · ") };
+            let label = if parts.is_empty() { format!("{} {}", tr("Subtitle", "Titl"), i + 1) } else { parts.join(" · ") };
             let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
             let sel = t.get("selected").and_then(|v| v.as_bool()).unwrap_or(false);
-            let item: (String, Action) = (format!("{}Ugrađeni · {label}", if sel { "✓ " } else { "" }), Box::new(move || with_player(|p| p.select_embedded(tid))));
+            let item: (String, Action) = (
+                format!("{}{} · {label}", if sel { "✓ " } else { "" }, tr("Embedded", "Ugrađeni")),
+                Box::new(move || with_player(|p| p.select_embedded(tid))),
+            );
             let unknown = lang::norm(tl) == "und";
             if unknown || is_wanted(tl) || sel {
                 options.push(item);
@@ -1941,7 +2009,10 @@ impl Player {
             }
         }
         if !self.subs_loaded {
-            options.push(("… učitavam titlove sa addona".into(), Box::new(|| later(|| with_player(|p| p.show_subtitle_menu())))));
+            options.push((
+                tr("… loading addon subtitles", "… učitavam titlove sa addona").into(),
+                Box::new(|| later(|| with_player(|p| p.show_subtitle_menu()))),
+            ));
         }
         let mut counters: std::collections::HashMap<String, usize> = Default::default();
         for r in &self.ext_subs {
@@ -1962,16 +2033,19 @@ impl Player {
         }
         if !others.is_empty() {
             let n = others.len();
-            options.push((format!("Ostali jezici ({n}) ›"), Box::new(move || later(move || dialogs::menu("Ostali jezici", others)))));
+            options.push((
+                format!("{} ({n}) ›", tr("Other languages", "Ostali jezici")),
+                Box::new(move || later(move || dialogs::menu(tr("Other languages", "Ostali jezici"), others))),
+            ));
         }
-        later(move || dialogs::menu("Titlovi", options));
+        later(move || dialogs::menu(tr("Subtitles", "Titlovi"), options));
     }
 
     fn show_sub_size_dialog(&mut self) {
-        let labels: Vec<String> = SUB_SIZE_NAMES.iter().map(|s| s.to_string()).collect();
+        let labels: Vec<String> = sub_size_names().iter().map(|s| s.to_string()).collect();
         let sel = self.core.prefs.sub_size() as i32;
         later(move || {
-            dialogs::choose("Veličina titla", &labels, sel, |i| {
+            dialogs::choose(tr("Subtitle size", "Veličina titla"), &labels, sel, |i| {
                 with_player(|p| {
                     p.core.prefs.set_sub_size(i);
                     if let Some(m) = p.m() {
@@ -1980,7 +2054,7 @@ impl Player {
                     }
                     p.last_cue_key = None;
                     p.sub_changed();
-                    p.show_hint(&format!("Veličina titla: {}", SUB_SIZE_NAMES[i]), 2_500, false);
+                    p.show_hint(&format!("{}: {}", tr("Subtitle size", "Veličina titla"), sub_size_names()[i]), 2_500, false);
                 })
             })
         });
@@ -1994,11 +2068,16 @@ impl Player {
         } else {
             ""
         };
-        format!("{sign}{:.1} s", self.sub_offset.abs() as f64 / 1000.0).replace('.', ",")
+        let s = format!("{sign}{:.1} s", self.sub_offset.abs() as f64 / 1000.0);
+        if is_sr() { s.replace('.', ",") } else { s }
     }
 
     pub fn sync_text(&self) -> String {
-        format!("Pomeraj: {}\n\nTitl kasni za govorom → „Ranije“.\nTitl žuri ispred govora → „Kasnije“.", self.offset_label())
+        if is_sr() {
+            format!("Pomeraj: {}\n\nTitl kasni za govorom → „Ranije“.\nTitl žuri ispred govora → „Kasnije“.", self.offset_label())
+        } else {
+            format!("Offset: {}\n\nSubtitles lag behind speech → \"Earlier\".\nSubtitles appear ahead of speech → \"Later\".", self.offset_label())
+        }
     }
 
     pub fn shift_subs(&mut self, delta: i64) {
@@ -2019,7 +2098,7 @@ impl Player {
     pub fn show_audio_menu(&mut self) {
         let tracks: Vec<Value> = self.tracks.iter().filter(|t| t.get("type").and_then(|v| v.as_str()) == Some("audio")).cloned().collect();
         if tracks.is_empty() {
-            self.show_hint("Nema dostupnih audio zapisa", 2_500, true);
+            self.show_hint(tr("No audio tracks available", "Nema dostupnih audio zapisa"), 2_500, true);
             return;
         }
         let options: Vec<(String, Action)> = tracks
@@ -2063,33 +2142,37 @@ impl Player {
 
     pub fn auto_sync_label(&self) -> String {
         if !self.core.prefs.auto_sub_sync() {
-            return "isključena".into();
+            return tr("off", "isključena").into();
         }
         if self.current_sub_ref.is_none() {
-            return "uključena (radi za titlove sa addona)".into();
+            return tr("on (works with addon subtitles)", "uključena (radi za titlove sa addona)").into();
         }
         if !self.auto_status.is_empty() {
-            return format!("uključena · {}", self.auto_status);
+            return format!("{} · {}", tr("on", "uključena"), self.auto_status);
         }
-        if let Some(tr) = &self.tracker {
-            let tr = tr.lock();
-            if tr.locked {
-                let shift = tr.seg_at(self.time_pos_ms).map(|s| shift_at(s.offset_ms, s.scale, self.time_pos_ms)).unwrap_or(0);
-                let mut s = format!("uključena · {}", subsync::label(shift));
-                if tr.scale != 1.0 {
-                    s.push_str(&format!(" · brzina {}", fps_label(tr.scale)));
+        if let Some(tr_) = &self.tracker {
+            let tr_ = tr_.lock();
+            if tr_.locked {
+                let shift = tr_.seg_at(self.time_pos_ms).map(|s| shift_at(s.offset_ms, s.scale, self.time_pos_ms)).unwrap_or(0);
+                let mut s = format!("{} · {}", tr("on", "uključena"), subsync::label(shift));
+                if tr_.scale != 1.0 {
+                    s.push_str(&format!(" · {} {}", tr("speed", "brzina"), fps_label(tr_.scale)));
                 }
-                let n = tr.segment_count();
+                let n = tr_.segment_count();
                 if n > 1 {
-                    s.push_str(&format!(" · {n} dela epizode"));
+                    if is_sr() {
+                        s.push_str(&format!(" · {n} dela epizode"));
+                    } else {
+                        s.push_str(&format!(" · {n} segments"));
+                    }
                 }
                 return s;
             }
-            if !tr.status.is_empty() {
-                return format!("uključena · {}", tr.status);
+            if !tr_.status.is_empty() {
+                return format!("{} · {}", tr("on", "uključena"), tr_.status);
             }
         }
-        "uključena · slušam govor…".into()
+        tr("on · listening to speech…", "uključena · slušam govor…").into()
     }
 
     fn heard_frames(&self) -> i64 {
@@ -2108,7 +2191,14 @@ impl Player {
                     a.jump(self.time_pos_ms);
                 }
             }
-            self.show_hint("Auto-sinhronizacija uključena — titl se poravna za nekoliko sekundi, pa se prati kroz celu epizodu", 5_000, false);
+            self.show_hint(
+                tr(
+                    "Auto-sync enabled — subtitles will align within a few seconds and stay synced throughout",
+                    "Auto-sinhronizacija uključena — titl se poravna za nekoliko sekundi, pa se prati kroz celu epizodu",
+                ),
+                5_000,
+                false,
+            );
         } else {
             self.stop_auto_sync(true);
         }
@@ -2124,7 +2214,7 @@ impl Player {
         self.reset_auto_result();
         if restore && was_applied {
             self.sub_offset = 0;
-            self.show_hint("Titl vraćen na originalno vreme", 2_500, false);
+            self.show_hint(tr("Subtitles restored to original timing", "Titl vraćen na originalno vreme"), 2_500, false);
         }
     }
 
@@ -2198,13 +2288,13 @@ impl Player {
                 Some(a) => a.failed() || (a.error().is_some() && a.position_ms() < 0),
             };
             if unavailable {
-                self.auto_status = "zvuk nije dostupan za analizu".into();
+                self.auto_status = tr("audio unavailable for analysis", "zvuk nije dostupan za analizu").into();
                 return;
             }
         }
         self.auto_status.clear();
         if self.analyzer.as_ref().is_some_and(|a| a.held()) && filled == 0 {
-            self.auto_status = "čeka da se video učita".into();
+            self.auto_status = tr("waiting for video to load", "čeka da se video učita").into();
         }
         let heard_ms = self.heard_ms();
         if Some((pos_ms, heard_ms)) == self.auto_last_filled {
@@ -2214,38 +2304,42 @@ impl Player {
         let total = self.heard_frames();
         let key = Arc::as_ptr(&track) as usize;
         if self.tracker.is_none() || self.tracker_for != Some(key) {
-            let mut tr = SyncTracker::new(track.cue_starts().to_vec(), track.cue_ends().to_vec());
-            self.tracker_pub = Some(tr.shared());
-            self.tracker_cues = Some((tr.starts(), tr.ends()));
+            let mut tracker = SyncTracker::new(track.cue_starts().to_vec(), track.cue_ends().to_vec());
+            self.tracker_pub = Some(tracker.shared());
+            self.tracker_cues = Some((tracker.starts(), tracker.ends()));
             // isti video + isti titl kao ranije: mapa od prošli put -> titl je odmah na mestu
             self.sync_key = self.sync_store_key();
             self.sync_saved = self.sync_key.as_deref().and_then(syncstore::get);
             self.sync_save_at = Instant::now() + SYNC_SAVE_EVERY;
-            let restored = self.sync_saved.is_some() && tr.restore(self.sync_saved.as_deref());
+            let restored = self.sync_saved.is_some() && tracker.restore(self.sync_saved.as_deref());
             if restored {
                 self.last_cue_key = None;
-                let shift = tr.seg_at(pos_ms).map(|s| shift_at(s.offset_ms, s.scale, pos_ms)).unwrap_or(0);
-                self.show_hint(&format!("Titl usklađen kao prošli put: {}", subsync::label(shift)), 3_000, false);
+                let shift = tracker.seg_at(pos_ms).map(|s| shift_at(s.offset_ms, s.scale, pos_ms)).unwrap_or(0);
+                self.show_hint(
+                    &format!("{}: {}", tr("Subtitles synced from previous session", "Titl usklađen kao prošli put"), subsync::label(shift)),
+                    3_000,
+                    false,
+                );
             }
-            self.tracker = Some(Arc::new(Mutex::new(tr)));
+            self.tracker = Some(Arc::new(Mutex::new(tracker)));
             self.tracker_for = Some(key);
         }
-        let Some(tr) = self.tracker.clone() else { return };
+        let Some(tracker) = self.tracker.clone() else { return };
         self.auto_busy = true;
-        let tr2 = tr.clone();
+        let tr2 = tracker.clone();
         spawn(
             lumo_core::pool::bg(),
             move || tr2.lock().update(&tl, pos_ms, heard_ms),
             move |ev| {
                 with_player(|p| {
                     p.auto_busy = false;
-                    let same = p.tracker.as_ref().is_some_and(|t| Arc::ptr_eq(t, &tr));
+                    let same = p.tracker.as_ref().is_some_and(|t| Arc::ptr_eq(t, &tracker));
                     if !same || p.current_sub.as_ref().map(|t| Arc::as_ptr(t) as usize) != Some(key) || !p.core.prefs.auto_sub_sync() {
                         return;
                     }
-                    p.save_sync_map(&tr);
+                    p.save_sync_map(&tracker);
                     let (backlog, locked, confident, scale, seg) = {
-                        let t = tr.lock();
+                        let t = tracker.lock();
                         (t.backlog, t.locked, t.confident, t.scale, t.seg_at(pos_ms))
                     };
                     if backlog {
@@ -2261,13 +2355,20 @@ impl Player {
                         Some(SyncEvent::Switched) => {
                             p.last_cue_key = None;
                             if confident {
-                                p.show_hint(&format!("Titl ponovo usklađen: {}", subsync::label(shift)), 2_500, false);
+                                p.show_hint(&format!("{}: {}", tr("Subtitles re-synced", "Titl ponovo usklađen"), subsync::label(shift)), 2_500, false);
                             }
                         }
                         None => {
                             if !locked && !p.auto_notice_shown && total >= 240 * 50 {
                                 p.auto_notice_shown = true;
-                                p.show_hint("Auto-sinhronizacija još nije sigurna — titl ostaje kako je učitan", 5_000, false);
+                                p.show_hint(
+                                    tr(
+                                        "Auto-sync is not confident yet — keeping subtitles as loaded",
+                                        "Auto-sinhronizacija još nije sigurna — titl ostaje kako je učitan",
+                                    ),
+                                    5_000,
+                                    false,
+                                );
                             }
                         }
                     }
@@ -2276,12 +2377,12 @@ impl Player {
                         p.lock_hint_pending = false;
                         let mut what = subsync::label(shift);
                         if scale != 1.0 {
-                            what.push_str(&format!(" · brzina {}", fps_label(scale)));
+                            what.push_str(&format!(" · {} {}", tr("speed", "brzina"), fps_label(scale)));
                         }
                         if shift.abs() < 150 && scale == 1.0 {
-                            p.show_hint("Titl je već usklađen sa govorom ✓", 4_000, false);
+                            p.show_hint(tr("Subtitles are already in sync ✓", "Titl je već usklađen sa govorom ✓"), 4_000, false);
                         } else {
-                            p.show_hint(&format!("Titl sinhronizovan: {what}"), 4_000, false);
+                            p.show_hint(&format!("{}: {what}", tr("Subtitles synced", "Titl sinhronizovan")), 4_000, false);
                         }
                     }
                 })
@@ -2483,7 +2584,7 @@ impl Player {
         if inside && mode == INTRO_AUTO && !self.intro_auto_done && !self.paused && self.restarted {
             self.intro_auto_done = true;
             self.skip_intro();
-            self.show_hint("Uvod preskočen", 2_000, true);
+            self.show_hint(tr("Intro skipped", "Uvod preskočen"), 2_000, true);
             return;
         }
         self.set_skip_visible(inside);
@@ -2660,13 +2761,13 @@ impl Player {
 fn open_sync_dialog() {
     let text = with_player(|p| p.sync_text());
     dialogs::repeat_buttons(
-        "Sinhronizacija titla",
+        tr("Subtitle sync", "Sinhronizacija titla"),
         &text,
         vec![
-            ("Resetuj".into(), Some(std::rc::Rc::new(|| with_player(|p| p.reset_sub_offset())) as std::rc::Rc<dyn Fn()>)),
-            ("Ranije −0,5 s".into(), Some(std::rc::Rc::new(|| with_player(|p| p.shift_subs(-500))) as std::rc::Rc<dyn Fn()>)),
-            ("Kasnije +0,5 s".into(), Some(std::rc::Rc::new(|| with_player(|p| p.shift_subs(500))) as std::rc::Rc<dyn Fn()>)),
-            ("Zatvori".into(), None),
+            (tr("Reset", "Resetuj").into(), Some(std::rc::Rc::new(|| with_player(|p| p.reset_sub_offset())) as std::rc::Rc<dyn Fn()>)),
+            (tr("Earlier −0.5 s", "Ranije −0,5 s").into(), Some(std::rc::Rc::new(|| with_player(|p| p.shift_subs(-500))) as std::rc::Rc<dyn Fn()>)),
+            (tr("Later +0.5 s", "Kasnije +0,5 s").into(), Some(std::rc::Rc::new(|| with_player(|p| p.shift_subs(500))) as std::rc::Rc<dyn Fn()>)),
+            (tr("Close", "Zatvori").into(), None),
         ],
         std::rc::Rc::new(|| with_player(|p| p.sync_text())),
     );
@@ -2679,13 +2780,13 @@ fn shift_at(offset_ms: i64, scale: f64, t: i64) -> i64 {
 fn fps_label(scale: f64) -> &'static str {
     let near = |x: f64| (scale - x).abs() < 1e-4;
     if near(25.0 / 23.976) {
-        "23,976→25"
+        tr("23.976→25", "23,976→25")
     } else if near(23.976 / 25.0) {
-        "25→23,976"
+        tr("25→23.976", "25→23,976")
     } else if near(24.0 / 23.976) {
-        "23,976→24"
+        tr("23.976→24", "23,976→24")
     } else if near(23.976 / 24.0) {
-        "24→23,976"
+        tr("24→23.976", "24→23,976")
     } else if near(25.0 / 24.0) {
         "24→25"
     } else {
@@ -2719,7 +2820,7 @@ pub fn describe_audio(t: &Value) -> String {
         Some(2) => Some("2.0".into()),
         Some(6) => Some("5.1".into()),
         Some(8) => Some("7.1".into()),
-        Some(n) => Some(format!("{n} kan.")),
+        Some(n) => Some(format!("{n} {}", tr("ch", "kan."))),
         None => None,
     };
     let title = Some(s("title")).filter(|x| !x.is_empty());

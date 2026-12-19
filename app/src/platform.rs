@@ -127,7 +127,7 @@ pub enum InstallOutcome {
 /// Pokreće instalaciju preuzetog fajla za trenutnu platformu (blokirajuće; pozivati u pozadinskoj niti).
 pub fn install_update(path: &Path) -> InstallOutcome {
     if !path.is_file() {
-        return InstallOutcome::Failed("Preuzeti fajl za ažuriranje nije pronađen.".into());
+        return InstallOutcome::Failed(lumo_core::i18n::tr("Downloaded update file was not found.", "Preuzeti fajl za ažuriranje nije pronađen.").into());
     }
     #[cfg(windows)]
     {
@@ -187,7 +187,7 @@ fn install_update_windows(path: &Path) -> InstallOutcome {
     if cmd_ok {
         InstallOutcome::LaunchedAndExit
     } else {
-        InstallOutcome::Failed("Nije moguće pokrenuti instalacioni fajl.".into())
+        InstallOutcome::Failed(lumo_core::i18n::tr("Could not launch installer file.", "Nije moguće pokrenuti instalacioni fajl.").into())
     }
 }
 
@@ -196,7 +196,7 @@ fn install_update_android(path: &Path) -> InstallOutcome {
     match crate::android::install_apk(&path.to_string_lossy()) {
         1 => InstallOutcome::Launched,
         2 => InstallOutcome::NeedPermission,
-        _ => InstallOutcome::Failed("Nije moguće pokrenuti instalaciju APK fajla.".into()),
+        _ => InstallOutcome::Failed(lumo_core::i18n::tr("Could not launch APK installer.", "Nije moguće pokrenuti instalaciju APK fajla.").into()),
     }
 }
 
@@ -232,13 +232,19 @@ fn install_update_linux(path: &Path) -> InstallOutcome {
             Ok(o) => {
                 let code = o.status.code().unwrap_or(-1);
                 if code == 126 || code == 127 {
-                    InstallOutcome::Failed("Instalacija paketa je otkazana.".into())
+                    InstallOutcome::Failed(lumo_core::i18n::tr("Package installation cancelled.", "Instalacija paketa je otkazana.").into())
                 } else {
                     let msg = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                    InstallOutcome::Failed(if msg.is_empty() { "pacman instalacija nije uspela.".into() } else { msg })
+                    InstallOutcome::Failed(if msg.is_empty() { lumo_core::i18n::tr("pacman installation failed.", "pacman instalacija nije uspela.").into() } else { msg })
                 }
             }
-            Err(_) => InstallOutcome::Failed("Nije pronađen pkexec za instalaciju paketa (pokreni ručno: sudo pacman -U).".into()),
+            Err(_) => InstallOutcome::Failed(
+                lumo_core::i18n::tr(
+                    "pkexec not found for package installation (run manually: sudo pacman -U).",
+                    "Nije pronađen pkexec za instalaciju paketa (pokreni ručno: sudo pacman -U).",
+                )
+                .into(),
+            ),
         };
     }
 
@@ -247,7 +253,7 @@ fn install_update_linux(path: &Path) -> InstallOutcome {
         let stage = path.parent().unwrap_or_else(|| Path::new("/tmp")).join("stage");
         let _ = std::fs::remove_dir_all(&stage);
         if let Err(e) = std::fs::create_dir_all(&stage) {
-            return InstallOutcome::Failed(format!("Nije moguće raspakovati ažuriranje: {e}"));
+            return InstallOutcome::Failed(format!("{}: {e}", lumo_core::i18n::tr("Could not unpack update", "Nije moguće raspakovati ažuriranje")));
         }
         let tar = std::process::Command::new("tar")
             .args(["-xzf"])
@@ -261,18 +267,18 @@ fn install_update_linux(path: &Path) -> InstallOutcome {
             Ok(o) => {
                 let _ = std::fs::remove_dir_all(&stage);
                 let msg = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                return InstallOutcome::Failed(if msg.is_empty() { "Raspakivanje .tar.gz nije uspelo.".into() } else { msg });
+                return InstallOutcome::Failed(if msg.is_empty() { lumo_core::i18n::tr("Failed to extract .tar.gz.", "Raspakivanje .tar.gz nije uspelo.").into() } else { msg });
             }
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&stage);
-                return InstallOutcome::Failed(format!("Nije pronađen tar: {e}"));
+                return InstallOutcome::Failed(format!("{}: {e}", lumo_core::i18n::tr("tar not found", "Nije pronađen tar")));
             }
         }
 
         let src_dir = find_linux_bundle_dir(&stage);
         let Ok(exe) = current_exe else {
             let _ = std::fs::remove_dir_all(&stage);
-            return InstallOutcome::Failed("Nije moguće odrediti putanju trenutne aplikacije.".into());
+            return InstallOutcome::Failed(lumo_core::i18n::tr("Could not determine current app path.", "Nije moguće odrediti putanju trenutne aplikacije.").into());
         };
         let exe_dir = exe.parent().unwrap_or_else(|| Path::new("/usr/bin"));
         let writable = dir_is_writable(exe_dir);
@@ -294,16 +300,16 @@ fn install_update_linux(path: &Path) -> InstallOutcome {
                 }
                 Ok(o) => {
                     let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                    InstallOutcome::Failed(if err.is_empty() { "Skripta install.sh nije uspela.".into() } else { err })
+                    InstallOutcome::Failed(if err.is_empty() { lumo_core::i18n::tr("install.sh script failed.", "Skripta install.sh nije uspela.").into() } else { err })
                 }
-                Err(e) => InstallOutcome::Failed(format!("Nije moguće pokrenuti install.sh: {e}")),
+                Err(e) => InstallOutcome::Failed(format!("{}: {e}", lumo_core::i18n::tr("Could not run install.sh", "Nije moguće pokrenuti install.sh"))),
             };
         }
 
         // Direktna zamena izvršnog fajla (za /usr/bin/lumo preko pkexec ili ako nema install.sh)
         let Some(new_bin) = pick_linux_binary(&src_dir) else {
             let _ = std::fs::remove_dir_all(&stage);
-            return InstallOutcome::Failed("U preuzetoj arhivi nije pronađen Lumo izvršni fajl.".into());
+            return InstallOutcome::Failed(lumo_core::i18n::tr("Lumo binary not found in downloaded archive.", "U preuzetoj arhivi nije pronađen Lumo izvršni fajl.").into());
         };
         let res = replace_linux_binary(&new_bin, &exe, writable);
         let _ = std::fs::remove_dir_all(&stage);
@@ -319,7 +325,7 @@ fn install_update_linux(path: &Path) -> InstallOutcome {
     // 3. AppImage ili samostalni binarni fajl
     let target = std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| current_exe.ok());
     let Some(target) = target else {
-        return InstallOutcome::Failed("Nije moguće odrediti putanju aplikacije za zamenu.".into());
+        return InstallOutcome::Failed(lumo_core::i18n::tr("Could not determine app path to replace.", "Nije moguće odrediti putanju aplikacije za zamenu.").into());
     };
     let writable = target.parent().map(dir_is_writable).unwrap_or(false);
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
@@ -391,15 +397,16 @@ fn pick_linux_binary(dir: &Path) -> Option<PathBuf> {
 
 #[cfg(all(unix, not(target_os = "android")))]
 fn replace_linux_binary(src: &Path, dst: &Path, writable: bool) -> Result<(), String> {
+    use lumo_core::i18n::tr;
     use std::os::unix::fs::PermissionsExt;
     if writable {
-        let dir = dst.parent().ok_or_else(|| "Neispravna putanja.".to_string())?;
+        let dir = dst.parent().ok_or_else(|| tr("Invalid path.", "Neispravna putanja.").to_string())?;
         let tmp = dir.join(format!(".lumo.new.{}", std::process::id()));
-        std::fs::copy(src, &tmp).map_err(|e| format!("Kopiranje nije uspelo: {e}"))?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("Dozvole fajla: {e}"))?;
+        std::fs::copy(src, &tmp).map_err(|e| format!("{}: {e}", tr("Copy failed", "Kopiranje nije uspelo")))?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", tr("File permissions", "Dozvole fajla")))?;
         std::fs::rename(&tmp, dst).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            format!("Zamena fajla nije uspela: {e}")
+            format!("{}: {e}", tr("Failed to replace binary", "Zamena fajla nije uspela"))
         })?;
         return Ok(());
     }
@@ -414,12 +421,12 @@ fn replace_linux_binary(src: &Path, dst: &Path, writable: bool) -> Result<(), St
         Ok(o) => {
             let code = o.status.code().unwrap_or(-1);
             if code == 126 || code == 127 {
-                Err("Ažuriranje je otkazano.".into())
+                Err(tr("Update cancelled.", "Ažuriranje je otkazano.").into())
             } else {
                 let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                Err(if err.is_empty() { "Sistemska instalacija nije uspela.".into() } else { err })
+                Err(if err.is_empty() { tr("System installation failed.", "Sistemska instalacija nije uspela.").into() } else { err })
             }
         }
-        Err(_) => Err("Potrebne su administratorske dozvole (pkexec nije pronađen).".into()),
+        Err(_) => Err(tr("Administrator permissions required (pkexec not found).", "Potrebne su administratorske dozvole (pkexec nije pronađen).").into()),
     }
 }

@@ -11,6 +11,7 @@ use crate::platform::InstallOutcome;
 use crate::ui::dialogs::{self, Action};
 use crate::{App as AppGlobal, MainWindow};
 use lumo_core::downloads::human_size;
+use lumo_core::i18n::{is_sr, tr};
 use lumo_core::update::{self, CheckResult, ReleaseInfo, CURRENT_VERSION};
 use slint::ComponentHandle;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,16 +59,16 @@ fn sync_banner(a: &App) {
         Status::Downloading { done, total } => {
             let sub = if *total > 0 {
                 let pct = ((*done as u128 * 100) / *total as u128).min(100);
-                format!("Preuzimanje {pct} % · {} / {}", human_size(*done), human_size(*total))
+                format!("{} {pct} % · {} / {}", tr("Downloading", "Preuzimanje"), human_size(*done), human_size(*total))
             } else if *done > 0 {
-                format!("Preuzimanje · {}", human_size(*done))
+                format!("{} · {}", tr("Downloading", "Preuzimanje"), human_size(*done))
             } else {
-                "Pokretanje preuzimanja…".to_string()
+                tr("Starting download…", "Pokretanje preuzimanja…").to_string()
             };
-            (format!("Ažuriranje na v{ver}"), sub, true)
+            (format!("{} v{ver}", tr("Updating to", "Ažuriranje na")), sub, true)
         }
-        Status::Installing => (format!("Ažuriranje na v{ver}"), "Pokretanje instalacije…".to_string(), true),
-        Status::Available => (format!("Nova verzija v{ver}"), "Klikni za ažuriranje".to_string(), false),
+        Status::Installing => (format!("{} v{ver}", tr("Updating to", "Ažuriranje na")), tr("Starting installer…", "Pokretanje instalacije…").to_string(), true),
+        Status::Available => (format!("{} v{ver}", tr("New version", "Nova verzija")), tr("Click to update", "Klikni za ažuriranje").to_string(), false),
         _ => {
             g.set_update_shown(false);
             g.set_update_busy(false);
@@ -80,6 +81,10 @@ fn sync_banner(a: &App) {
     g.set_update_shown(true);
 }
 
+pub fn refresh_language(a: &App) {
+    sync_banner(a);
+}
+
 fn refresh_ui(a: &App) {
     sync_banner(a);
     crate::ui::settings::rev_changed(a);
@@ -89,29 +94,72 @@ fn refresh_ui(a: &App) {
 pub fn settings_row(a: &App) -> (String, String) {
     let u = a.update.borrow();
     let rel_ver = u.release.as_ref().map(|r| r.version.as_str()).unwrap_or("");
+    let sr = is_sr();
     match &u.status {
         Status::Idle => {
             if !update::is_configured() {
-                ("Nije podešeno".into(), format!("GitHub link za ažuriranje još nije podešen (verzija v{CURRENT_VERSION})."))
+                (
+                    tr("Not configured", "Nije podešeno").into(),
+                    if sr {
+                        format!("GitHub link za ažuriranje još nije podešen (verzija v{CURRENT_VERSION}).")
+                    } else {
+                        format!("GitHub update repository is not configured yet (version v{CURRENT_VERSION}).")
+                    },
+                )
             } else {
-                ("Proveri".into(), format!("Automatska provera pri pokretanju putem GitHub-a (trenutno v{CURRENT_VERSION})."))
+                (
+                    tr("Check", "Proveri").into(),
+                    if sr {
+                        format!("Automatska provera pri pokretanju putem GitHub-a (trenutno v{CURRENT_VERSION}).")
+                    } else {
+                        format!("Automatic check on startup via GitHub (currently v{CURRENT_VERSION}).")
+                    },
+                )
             }
         }
-        Status::NotConfigured => ("Nije podešeno".into(), format!("GitHub link za ažuriranje još nije podešen (verzija v{CURRENT_VERSION}).")),
-        Status::Checking => ("Proveravam…".into(), "Provera najnovije verzije na GitHub-u…".into()),
-        Status::UpToDate => ("Ažurno".into(), format!("Imaš najnoviju verziju (v{CURRENT_VERSION}). Klikni za ponovnu proveru.")),
-        Status::Available => (format!("Nova v{rel_ver}"), format!("Dostupna je verzija v{rel_ver} (trenutno v{CURRENT_VERSION}) — klikni za instalaciju.")),
+        Status::NotConfigured => (
+            tr("Not configured", "Nije podešeno").into(),
+            if sr {
+                format!("GitHub link za ažuriranje još nije podešen (verzija v{CURRENT_VERSION}).")
+            } else {
+                format!("GitHub update repository is not configured yet (version v{CURRENT_VERSION}).")
+            },
+        ),
+        Status::Checking => (tr("Checking…", "Proveravam…").into(), tr("Checking latest release on GitHub…", "Provera najnovije verzije na GitHub-u…").into()),
+        Status::UpToDate => (
+            tr("Up to date", "Ažurno").into(),
+            if sr {
+                format!("Imaš najnoviju verziju (v{CURRENT_VERSION}). Klikni za ponovnu proveru.")
+            } else {
+                format!("You have the latest version (v{CURRENT_VERSION}). Click to check again.")
+            },
+        ),
+        Status::Available => (
+            format!("{} v{rel_ver}", tr("New", "Nova")),
+            if sr {
+                format!("Dostupna je verzija v{rel_ver} (trenutno v{CURRENT_VERSION}) — klikni za instalaciju.")
+            } else {
+                format!("Version v{rel_ver} is available (currently v{CURRENT_VERSION}) — click to install.")
+            },
+        ),
         Status::Downloading { done, total } => {
             let v = if *total > 0 {
                 let pct = ((*done as u128 * 100) / *total as u128).min(100);
                 format!("{pct} %")
             } else {
-                "Preuzimanje…".into()
+                tr("Downloading…", "Preuzimanje…").into()
             };
-            (v, format!("Preuzimanje verzije v{rel_ver}… Klikni za opcije."))
+            let s = if sr { format!("Preuzimanje verzije v{rel_ver}… Klikni za opcije.") } else { format!("Downloading v{rel_ver}… Click for options.") };
+            (v, s)
         }
-        Status::Installing => ("Instalacija…".into(), format!("Pokreće se instalacija verzije v{rel_ver}…")),
-        Status::Error(e) => ("Proveri ponovo".into(), format!("Poslednja provera nije uspela: {e}")),
+        Status::Installing => (
+            tr("Installing…", "Instalacija…").into(),
+            if sr { format!("Pokreće se instalacija verzije v{rel_ver}…") } else { format!("Starting installation of v{rel_ver}…") },
+        ),
+        Status::Error(e) => (
+            tr("Check again", "Proveri ponovo").into(),
+            format!("{}: {e}", tr("Last check failed", "Poslednja provera nije uspela")),
+        ),
     }
 }
 
@@ -176,7 +224,7 @@ pub fn manual_check(a: &App) {
         let u = a.update.borrow();
         match &u.status {
             Status::Checking => {
-                a.toast("Provera ažuriranja je već u toku…");
+                a.toast(tr("Update check is already in progress…", "Provera ažuriranja je već u toku…"));
                 return;
             }
             Status::Downloading { .. } => {
@@ -185,7 +233,7 @@ pub fn manual_check(a: &App) {
                 return;
             }
             Status::Installing => {
-                a.toast("Instalacija ažuriranja je u toku…");
+                a.toast(tr("Update installation is already in progress…", "Instalacija ažuriranja je u toku…"));
                 return;
             }
             Status::Available => u.release.clone(),
@@ -200,7 +248,7 @@ pub fn manual_check(a: &App) {
     if !update::is_configured() {
         a.update.borrow_mut().status = Status::NotConfigured;
         refresh_ui(a);
-        a.toast("GitHub link za ažuriranje još nije podešen.");
+        a.toast(tr("GitHub update link is not configured yet.", "GitHub link za ažuriranje još nije podešen."));
         return;
     }
 
@@ -213,7 +261,7 @@ pub fn manual_check(a: &App) {
             Ok(CheckResult::NotConfigured) => {
                 a.update.borrow_mut().status = Status::NotConfigured;
                 refresh_ui(&a);
-                a.toast("GitHub link za ažuriranje još nije podešen.");
+                a.toast(tr("GitHub update link is not configured yet.", "GitHub link za ažuriranje još nije podešen."));
             }
             Ok(CheckResult::UpToDate(v)) => {
                 {
@@ -223,7 +271,8 @@ pub fn manual_check(a: &App) {
                     u.banner_shown = false;
                 }
                 refresh_ui(&a);
-                a.toast(&format!("Lumo je ažuran (v{v})."));
+                let msg = if is_sr() { format!("Lumo je ažuran (v{v}).") } else { format!("Lumo is up to date (v{v}).") };
+                a.toast(&msg);
             }
             Ok(CheckResult::Available(rel)) => {
                 let dismissed = is_dismissed_for_current(&a);
@@ -242,7 +291,7 @@ pub fn manual_check(a: &App) {
             Err(e) => {
                 a.update.borrow_mut().status = Status::Error(e.clone());
                 refresh_ui(&a);
-                a.toast(&format!("Provera ažuriranja nije uspela: {e}"));
+                a.toast(&format!("{}: {e}", tr("Update check failed", "Provera ažuriranja nije uspela")));
             }
         }
     });
@@ -280,7 +329,7 @@ fn open_from_banner(a: &App) {
     };
     match status_kind {
         1 => open_download_dialog(a),
-        2 => a.toast("Instalacija ažuriranja je u toku…"),
+        2 => a.toast(tr("Update installation is in progress…", "Instalacija ažuriranja je u toku…")),
         _ => {
             if let Some(r) = rel {
                 show_update_dialog(a, r);
@@ -296,18 +345,34 @@ fn open_download_dialog(a: &App) {
         match u.status {
             Status::Downloading { done, total } if total > 0 => {
                 let pct = ((done as u128 * 100) / total as u128).min(100);
-                format!("Preuzimanje verzije v{ver}: {pct} % ({} od {}).", human_size(done), human_size(total))
+                if is_sr() {
+                    format!("Preuzimanje verzije v{ver}: {pct} % ({} od {}).", human_size(done), human_size(total))
+                } else {
+                    format!("Downloading v{ver}: {pct} % ({} of {}).", human_size(done), human_size(total))
+                }
             }
-            Status::Downloading { done, .. } => format!("Preuzimanje verzije v{ver}: {}…", human_size(done)),
-            _ => format!("Ažuriranje na verziju v{ver} je u toku."),
+            Status::Downloading { done, .. } => {
+                if is_sr() {
+                    format!("Preuzimanje verzije v{ver}: {}…", human_size(done))
+                } else {
+                    format!("Downloading v{ver}: {}…", human_size(done))
+                }
+            }
+            _ => {
+                if is_sr() {
+                    format!("Ažuriranje na verziju v{ver} je u toku.")
+                } else {
+                    format!("Updating to v{ver} is in progress.")
+                }
+            }
         }
     };
     dialogs::message_buttons(
-        "Preuzimanje ažuriranja",
+        tr("Downloading update", "Preuzimanje ažuriranja"),
         &msg,
         vec![
             (
-                "Otkaži preuzimanje".into(),
+                tr("Cancel download", "Otkaži preuzimanje").into(),
                 Some(Box::new(|| {
                     let a = app();
                     let c = a.update.borrow_mut().cancel.take();
@@ -316,7 +381,7 @@ fn open_download_dialog(a: &App) {
                     }
                 }) as Action),
             ),
-            ("Zatvori".into(), None),
+            (tr("Close", "Zatvori").into(), None),
         ],
     );
 }
@@ -340,21 +405,26 @@ fn trim_notes(notes: &str) -> String {
 }
 
 fn show_update_dialog(_a: &App, rel: ReleaseInfo) {
-    let mut msg = format!("Dostupna je nova verzija Lumo v{} (trenutno v{}).", rel.version, CURRENT_VERSION);
+    let mut msg = if is_sr() {
+        format!("Dostupna je nova verzija Lumo v{} (trenutno v{}).", rel.version, CURRENT_VERSION)
+    } else {
+        format!("A new version of Lumo v{} is available (currently v{}).", rel.version, CURRENT_VERSION)
+    };
     if let Some(name) = &rel.asset_name {
+        let pkg = tr("Package", "Paket");
         if rel.asset_size > 0 {
-            msg.push_str(&format!("\nPaket: {name} ({})", human_size(rel.asset_size)));
+            msg.push_str(&format!("\n{pkg}: {name} ({})", human_size(rel.asset_size)));
         } else {
-            msg.push_str(&format!("\nPaket: {name}"));
+            msg.push_str(&format!("\n{pkg}: {name}"));
         }
     }
     let notes = trim_notes(&rel.notes);
     if !notes.is_empty() {
-        msg.push_str("\n\nNovosti:\n");
+        msg.push_str(&format!("\n\n{}:\n", tr("What's new", "Novosti")));
         msg.push_str(&notes);
     }
 
-    let mut buttons: Vec<(String, Option<Action>)> = vec![("Kasnije".into(), None)];
+    let mut buttons: Vec<(String, Option<Action>)> = vec![(tr("Later", "Kasnije").into(), None)];
     if !rel.html_url.is_empty() {
         let url = rel.html_url.clone();
         buttons.push((
@@ -367,7 +437,7 @@ fn show_update_dialog(_a: &App, rel: ReleaseInfo) {
     if rel.asset_url.is_some() {
         let rel_go = rel.clone();
         buttons.push((
-            "Ažuriraj".into(),
+            tr("Update", "Ažuriraj").into(),
             Some(Box::new(move || {
                 start_download_and_install(&app(), rel_go);
             }) as Action),
@@ -377,14 +447,14 @@ fn show_update_dialog(_a: &App, rel: ReleaseInfo) {
         let url = rel.html_url.clone();
         buttons.pop();
         buttons.push((
-            "Otvori GitHub".into(),
+            tr("Open GitHub", "Otvori GitHub").into(),
             Some(Box::new(move || {
                 crate::ui::playback::open_url(&url);
             }) as Action),
         ));
     }
 
-    dialogs::message_buttons(&format!("Ažuriranje · v{}", rel.version), &msg, buttons);
+    dialogs::message_buttons(&format!("{} · v{}", tr("Update", "Ažuriranje"), rel.version), &msg, buttons);
 }
 
 fn start_download_and_install(a: &App, rel: ReleaseInfo) {
@@ -443,9 +513,9 @@ fn start_download_and_install(a: &App, rel: ReleaseInfo) {
                     }
                     refresh_ui(&a);
                     if cancelled {
-                        a.toast("Preuzimanje ažuriranja je otkazano.");
+                        a.toast(tr("Update download cancelled.", "Preuzimanje ažuriranja je otkazano."));
                     } else {
-                        a.toast(&format!("Preuzimanje ažuriranja nije uspelo: {err}"));
+                        a.toast(&format!("{}: {err}", tr("Update download failed", "Preuzimanje ažuriranja nije uspelo")));
                     }
                 });
                 return;
@@ -491,7 +561,7 @@ fn handle_install_outcome(a: &App, outcome: InstallOutcome, rel: ReleaseInfo) {
                 u.banner_shown = !dismissed;
             }
             refresh_ui(a);
-            a.toast("Instalater ažuriranja je pokrenut.");
+            a.toast(tr("Update installer launched.", "Instalater ažuriranja je pokrenut."));
         }
         InstallOutcome::NeedPermission => {
             {
@@ -502,12 +572,15 @@ fn handle_install_outcome(a: &App, outcome: InstallOutcome, rel: ReleaseInfo) {
             refresh_ui(a);
             let rel_retry = rel.clone();
             dialogs::message_buttons(
-                "Dozvola za instalaciju",
-                "Omogući opciju „Instaliraj nepoznate aplikacije“ za Lumo u podešavanjima sistema, pa izaberi „Nastavi instalaciju“. Preuzeti APK je već sačuvan.",
+                tr("Install permission", "Dozvola za instalaciju"),
+                tr(
+                    "Allow \"Install unknown apps\" for Lumo in system settings, then choose \"Continue installation\". The APK is already downloaded.",
+                    "Omogući opciju „Instaliraj nepoznate aplikacije“ za Lumo u podešavanjima sistema, pa izaberi „Nastavi instalaciju“. Preuzeti APK je već sačuvan.",
+                ),
                 vec![
-                    ("Kasnije".into(), None),
+                    (tr("Later", "Kasnije").into(), None),
                     (
-                        "Nastavi instalaciju".into(),
+                        tr("Continue installation", "Nastavi instalaciju").into(),
                         Some(Box::new(move || start_download_and_install(&app(), rel_retry)) as Action),
                     ),
                 ],
@@ -520,17 +593,17 @@ fn handle_install_outcome(a: &App, outcome: InstallOutcome, rel: ReleaseInfo) {
                 u.banner_shown = false;
             }
             refresh_ui(a);
-            let mut btns: Vec<(String, Option<Action>)> = vec![("Zatvori".into(), None)];
+            let mut btns: Vec<(String, Option<Action>)> = vec![(tr("Close", "Zatvori").into(), None)];
             if !rel.html_url.is_empty() {
                 let url = rel.html_url.clone();
                 btns.push((
-                    "Otvori GitHub".into(),
+                    tr("Open GitHub", "Otvori GitHub").into(),
                     Some(Box::new(move || {
                         crate::ui::playback::open_url(&url);
                     }) as Action),
                 ));
             }
-            dialogs::message_buttons("Ažuriranje nije uspelo", &err, btns);
+            dialogs::message_buttons(tr("Update failed", "Ažuriranje nije uspelo"), &err, btns);
         }
     }
 }

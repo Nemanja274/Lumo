@@ -1,5 +1,6 @@
 // Podešavanja (SettingsPage.qml): isti redovi i opcije kao na Androidu.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { BackButton, ListCard } from "../widgets.slint";
 import { SettingRow, Page } from "../structs.slint";
 import { Keys, App } from "../app.slint";
@@ -33,7 +34,7 @@ export component SettingsPage inherits FocusScope {
         }
         Text {
             vertical-alignment: center;
-            text: "Podešavanja";
+            text: Tr.t("Settings", "Podešavanja");
             color: Theme.text;
             font-size: Theme.sp(App.phone ? 24 : 28);
         }

@@ -21,9 +21,19 @@ pub const RETRY_MS: i64 = 30 * 60 * 1000;
 pub const KEEP_PAST_DAYS: i64 = 400;
 
 pub const MONTHS: [&str; 12] = ["Januar", "Februar", "Mart", "April", "Maj", "Jun", "Jul", "Avgust", "Septembar", "Oktobar", "Novembar", "Decembar"];
+pub const MONTHS_EN: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 pub const MONTHS_GEN: [&str; 12] = ["januara", "februara", "marta", "aprila", "maja", "juna", "jula", "avgusta", "septembra", "oktobra", "novembra", "decembra"];
 pub const WEEKDAYS: [&str; 7] = ["Ponedeljak", "Utorak", "Sreda", "Četvrtak", "Petak", "Subota", "Nedelja"];
+pub const WEEKDAYS_EN: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 pub const WEEKDAYS_SHORT: [&str; 7] = ["Pon", "Uto", "Sre", "Čet", "Pet", "Sub", "Ned"];
+pub const WEEKDAYS_SHORT_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+pub fn months() -> [&'static str; 12] {
+    if crate::i18n::is_sr() { MONTHS } else { MONTHS_EN }
+}
+pub fn weekdays_short() -> [&'static str; 7] {
+    if crate::i18n::is_sr() { WEEKDAYS_SHORT } else { WEEKDAYS_SHORT_EN }
+}
 
 pub fn today() -> NaiveDate {
     chrono::Local::now().date_naive()
@@ -52,7 +62,13 @@ pub fn local_date(released: Option<&str>) -> Option<NaiveDate> {
 }
 
 pub fn day_label(d: NaiveDate) -> String {
-    format!("{}, {}. {}", WEEKDAYS[d.weekday().num_days_from_monday() as usize], d.day(), MONTHS_GEN[d.month0() as usize])
+    let wd = d.weekday().num_days_from_monday() as usize;
+    let m = d.month0() as usize;
+    if crate::i18n::is_sr() {
+        format!("{}, {}. {}", WEEKDAYS[wd], d.day(), MONTHS_GEN[m])
+    } else {
+        format!("{}, {} {}", WEEKDAYS_EN[wd], MONTHS_EN[m], d.day())
+    }
 }
 
 pub struct Releases {
@@ -190,10 +206,15 @@ mod tests {
     use super::*;
     #[test]
     fn dates() {
+        let _g = crate::i18n::TEST_LOCK.lock().unwrap();
         assert_eq!(local_date(Some("2026-11-14")), NaiveDate::from_ymd_opt(2026, 11, 14));
         assert!(local_date(Some("2026-11-14T12:00:00.000Z")).is_some());
         assert!(local_date(Some("2026-11-14T12:00:00")).is_some());
         assert_eq!(local_date(Some("bad")), None);
+        crate::i18n::set_lang("en");
+        assert_eq!(day_label(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()), "Monday, December 7");
+        crate::i18n::set_lang("sr");
         assert_eq!(day_label(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()), "Ponedeljak, 7. decembra");
+        crate::i18n::set_lang("en");
     }
 }

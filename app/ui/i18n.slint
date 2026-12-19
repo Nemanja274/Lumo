@@ -1,0 +1,7 @@
+// Lokalizacija interfejsa: sr = false -> English (podrazumevano), sr = true -> Srpski.
+export global Tr {
+    in-out property <bool> sr: false;
+    public pure function t(en: string, s: string) -> string {
+        return sr ? s : en;
+    }
+}

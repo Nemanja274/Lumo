@@ -142,9 +142,9 @@ fn meta_line(a: &App, d: &Detail) -> String {
         let vid = m.default_video_id.clone().unwrap_or_else(|| d.meta_id.clone());
         if let Some(p) = a.core.library.progress(&vid) {
             if is_finished(p[0], p[1]) {
-                parts.push("✓ Odgledano".into());
+                parts.push(lumo_core::i18n::tr("✓ Watched", "✓ Odgledano").into());
             } else if p[0] > 30_000 {
-                parts.push(format!("Nastavi od {}", crate::ui::format_time(p[0])));
+                parts.push(format!("{} {}", lumo_core::i18n::tr("Resume from", "Nastavi od"), crate::ui::format_time(p[0])));
             }
         }
     }
@@ -153,7 +153,7 @@ fn meta_line(a: &App, d: &Detail) -> String {
 
 pub fn episode_mark(a: &App, video_id: &str, playing_id: &str) -> String {
     if video_id == playing_id {
-        return "▶ sada".into();
+        return lumo_core::i18n::tr("▶ now", "▶ sada").into();
     }
     let Some(p) = a.core.library.progress(video_id) else { return String::new() };
     if p[1] <= 0 {
@@ -170,9 +170,9 @@ pub fn episode_dl(a: &App, video_id: &str) -> (String, String) {
     let Some(i) = playback::download_info(&a.core, video_id) else { return (String::new(), String::new()) };
     let p = i.progress();
     let text = match i.state.as_str() {
-        dl::DONE => "Preuzeto".to_string(),
+        dl::DONE => lumo_core::i18n::tr("Downloaded", "Preuzeto").to_string(),
         dl::FAILED => "!".into(),
-        dl::PAUSED => "pauza".into(),
+        dl::PAUSED => lumo_core::i18n::tr("paused", "pauza").into(),
         _ => {
             if p >= 0.0 {
                 format!("{}%", (p * 100.0) as i64)
@@ -218,8 +218,22 @@ fn push(a: &App) {
     g.set_desc_expanded(d.desc_expanded);
     g.set_status(d.status.as_str().into());
     g.set_episodic(d.episodic);
-    g.set_wl_text(if a.core.watchlist.contains(&d.meta_id) { "✓ Na mojoj listi" } else { "+ Moja lista" }.into());
-    g.set_watched_text(if a.core.is_title_done(&d.meta_id, &d.meta_type) { "✓ Odgledano" } else { "Označi odgledano" }.into());
+    g.set_wl_text(
+        if a.core.watchlist.contains(&d.meta_id) {
+            lumo_core::i18n::tr("✓ In My list", "✓ Na mojoj listi")
+        } else {
+            lumo_core::i18n::tr("+ My list", "+ Moja lista")
+        }
+        .into(),
+    );
+    g.set_watched_text(
+        if a.core.is_title_done(&d.meta_id, &d.meta_type) {
+            lumo_core::i18n::tr("✓ Watched", "✓ Odgledano")
+        } else {
+            lumo_core::i18n::tr("Mark watched", "Označi odgledano")
+        }
+        .into(),
+    );
     g.set_local_shown(local_shown(a, &d));
     g.set_zone(d.zone);
     g.set_button(d.button);
@@ -275,7 +289,7 @@ pub fn open(a: &App, m: &PItem, source: &str, focus_video_id: &str) {
         d.background = m.background.clone();
         d.source = source.to_string();
         d.focus_video_id = focus_video_id.to_string();
-        d.status = "Učitavanje…".into();
+        d.status = lumo_core::i18n::tr("Loading…", "Učitavanje…").into();
         d.token = token;
     }
     // prazna lista izvora dok se ne pokrenu
@@ -309,7 +323,7 @@ pub fn open(a: &App, m: &PItem, source: &str, focus_video_id: &str) {
                 match m {
                     Some(m) => bind_meta(&a, m),
                     None => {
-                        a.detail.borrow_mut().status = "Detalji nisu dostupni.".into();
+                        a.detail.borrow_mut().status = lumo_core::i18n::tr("Details unavailable.", "Detalji nisu dostupni.").into();
                         // Serija bez liste epizoda nema ID epizode za izvore; filmovi/TV mogu dalje.
                         let (started, t, id) = {
                             let d = a.detail.borrow();
@@ -558,7 +572,8 @@ fn toggle_watched(a: &App) {
     };
     let done = a.core.is_title_done(&it.id, &it.type_);
     if done && it.type_ != "movie" {
-        dialogs::confirm("Neodgledano", "Skinuti ✓ sa svih epizoda serije?", "Skini", move || {
+        use lumo_core::i18n::tr;
+        dialogs::confirm(tr("Unwatched", "Neodgledano"), tr("Remove ✓ from all episodes of this series?", "Skinuti ✓ sa svih epizoda serije?"), tr("Remove", "Skini"), move || {
             crate::ui::menus::set_watched(&it, &src, false, Some(|| push(&app())))
         });
     } else {
@@ -587,6 +602,7 @@ fn open_episode(a: &App, i: usize) {
 }
 
 fn episode_menu(a: &App, i: usize) {
+    use lumo_core::i18n::tr;
     let Some(v) = a.detail.borrow().episodes.get(i).cloned() else { return };
     let label = v.label();
     let watched = a.core.library.progress(&v.id).is_some_and(|p| is_finished(p[0], p[1]));
@@ -594,16 +610,16 @@ fn episode_menu(a: &App, i: usize) {
     let mut opts: Vec<(String, Action)> = vec![];
     if info.as_ref().is_some_and(|d| d.state == dl::DONE) {
         let (id, l) = (v.id.clone(), label.clone());
-        opts.push(("Pusti preuzeto".into(), Box::new(move || play_local(&app(), &id, Some(l)))));
+        opts.push((tr("Play downloaded", "Pusti preuzeto").into(), Box::new(move || play_local(&app(), &id, Some(l)))));
     }
     {
         let v2 = v.clone();
-        opts.push(("Izvori / pusti".into(), Box::new(move || open_streams(&app(), &v2))));
+        opts.push((tr("Streams / Play", "Izvori / pusti").into(), Box::new(move || open_streams(&app(), &v2))));
     }
     {
         let (id, l) = (v.id.clone(), label.clone());
         opts.push((
-            if watched { "Označi kao neodgledano" } else { "Označi kao odgledano" }.into(),
+            if watched { tr("Mark as unwatched", "Označi kao neodgledano") } else { tr("Mark as watched", "Označi kao odgledano") }.into(),
             Box::new(move || {
                 let a = app();
                 let m = a.detail.borrow().meta.clone();
@@ -621,18 +637,29 @@ fn episode_menu(a: &App, i: usize) {
         let id = d.id.clone();
         if d.state == dl::RUNNING || d.state == dl::QUEUED {
             let id = id.clone();
-            opts.push(("Pauziraj preuzimanje".into(), Box::new(move || app().core.downloads.pause(&id))));
+            opts.push((tr("Pause download", "Pauziraj preuzimanje").into(), Box::new(move || app().core.downloads.pause(&id))));
         } else if d.state == dl::PAUSED || d.state == dl::FAILED {
             let id = id.clone();
-            opts.push(("Nastavi preuzimanje".into(), Box::new(move || app().core.downloads.resume(&id))));
+            opts.push((tr("Resume download", "Nastavi preuzimanje").into(), Box::new(move || app().core.downloads.resume(&id))));
         }
         let done = d.state == dl::DONE;
         let l = label.clone();
         opts.push((
-            if done { "Obriši preuzeto" } else { "Otkaži preuzimanje" }.into(),
+            if done { tr("Delete download", "Obriši preuzeto") } else { tr("Cancel download", "Otkaži preuzimanje") }.into(),
             Box::new(move || {
-                let msg = if done { format!("Obrisati preuzet fajl epizode „{l}“?") } else { format!("Otkazati preuzimanje epizode „{l}“?") };
-                dialogs::confirm("Preuzimanje", &msg, if done { "Obriši" } else { "Otkaži" }, move || app().core.downloads.remove(&id, true));
+                let msg = if lumo_core::i18n::is_sr() {
+                    if done { format!("Obrisati preuzet fajl epizode „{l}“?") } else { format!("Otkazati preuzimanje epizode „{l}“?") }
+                } else if done {
+                    format!("Delete downloaded file for episode \"{l}\"?")
+                } else {
+                    format!("Cancel download for episode \"{l}\"?")
+                };
+                dialogs::confirm(
+                    tr("Download", "Preuzimanje"),
+                    &msg,
+                    if done { tr("Delete", "Obriši") } else { tr("Cancel", "Otkaži") },
+                    move || app().core.downloads.remove(&id, true),
+                );
             }),
         ));
     }

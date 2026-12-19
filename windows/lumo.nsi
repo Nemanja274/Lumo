@@ -8,7 +8,7 @@ Target amd64-unicode
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "2.0.0"
+  !define VERSION "2.0.1"
 !endif
 !ifndef SRC
   !define SRC "."
@@ -29,7 +29,7 @@ BrandingText "Lumo ${VERSION}"
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=0 "ProductName" "Lumo"
-VIAddVersionKey /LANG=0 "FileDescription" "Lumo — instalacija"
+VIAddVersionKey /LANG=0 "FileDescription" "Lumo — Installer"
 VIAddVersionKey /LANG=0 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=0 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=0 "LegalCopyright" "GPL-3.0-or-later"
@@ -38,21 +38,21 @@ VIAddVersionKey /LANG=0 "LegalCopyright" "GPL-3.0-or-later"
 !define MUI_UNICON "..\app\assets\lumo.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\lumo.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Pokreni Lumo"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Lumo"
 
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "SerbianLatin"
+!insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
   ; ne radi dok je Lumo otvoren (exe bi bio zaključan); klasa prozora je winit-ova, da se ne bi
   ; pomešao sa Explorer prozorom foldera "Lumo"
   FindWindow $0 "Window Class" "Lumo"
   ${If} $0 <> 0
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Lumo je otvoren. Zatvori ga pa pokreni instalaciju ponovo." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Lumo is currently running. Please close it and run the installer again." /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
@@ -64,11 +64,11 @@ Section "Lumo" SecMain
   ; prelazak sa Python verzije (1.x, isti folder): libmpv ostaje, stari program se uklanja
   ${If} ${FileExists} "$INSTDIR\lumo\bin\libmpv-2.dll"
   ${AndIfNot} ${FileExists} "$INSTDIR\libmpv-2.dll"
-    DetailPrint "Zadržavam libmpv iz prethodne verzije"
+    DetailPrint "Keeping libmpv from previous version"
     CopyFiles /SILENT "$INSTDIR\lumo\bin\libmpv-2.dll" "$INSTDIR\libmpv-2.dll"
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\lumo\app.py"
-    DetailPrint "Uklanjam prethodnu (Python) verziju programa"
+    DetailPrint "Removing previous (Python) version"
     RMDir /r "$INSTDIR\lumo"
     RMDir /r "$INSTDIR\.venv"
     RMDir /r "$INSTDIR\venv"
@@ -86,21 +86,23 @@ Section "Lumo" SecMain
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\Lumo"
+  Delete "$SMPROGRAMS\Lumo\Preuzmi libmpv.lnk"
+  Delete "$SMPROGRAMS\Lumo\Ukloni Lumo.lnk"
   CreateShortCut "$SMPROGRAMS\Lumo\Lumo.lnk" "$INSTDIR\lumo.exe" "" "$INSTDIR\lumo.exe" 0
-  CreateShortCut "$SMPROGRAMS\Lumo\Preuzmi libmpv.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+  CreateShortCut "$SMPROGRAMS\Lumo\Download libmpv.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoProfile -ExecutionPolicy Bypass -NoExit -File "$INSTDIR\get-libmpv.ps1" -Force' "$INSTDIR\lumo.exe" 0
-  CreateShortCut "$SMPROGRAMS\Lumo\Ukloni Lumo.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortCut "$SMPROGRAMS\Lumo\Uninstall Lumo.lnk" "$INSTDIR\Uninstall.exe"
   ; stara prečica (Python verzija) direktno u Start meniju
   Delete "$SMPROGRAMS\Lumo.lnk"
   CreateShortCut "$DESKTOP\Lumo.lnk" "$INSTDIR\lumo.exe" "" "$INSTDIR\lumo.exe" 0
 
   ; libmpv (video): preuzima se sa GitHub-a ako ga nema
   ${IfNot} ${FileExists} "$INSTDIR\libmpv-2.dll"
-    DetailPrint "Preuzimam libmpv (mpv za Windows)…"
+    DetailPrint "Downloading libmpv (mpv for Windows)…"
     nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\get-libmpv.ps1" -Dir "$INSTDIR"'
     Pop $0
     ${IfNot} ${FileExists} "$INSTDIR\libmpv-2.dll"
-      MessageBox MB_OK|MB_ICONEXCLAMATION "libmpv (video) nije preuzet — proveri internet.$\r$\nKasnije: Start meni → Lumo → Preuzmi libmpv." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Failed to download libmpv (video) — check your internet connection.$\r$\nLater: Start Menu → Lumo → Download libmpv." /SD IDOK
     ${EndIf}
   ${EndIf}
 
@@ -127,6 +129,8 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Lumo\Lumo.lnk"
+  Delete "$SMPROGRAMS\Lumo\Download libmpv.lnk"
+  Delete "$SMPROGRAMS\Lumo\Uninstall Lumo.lnk"
   Delete "$SMPROGRAMS\Lumo\Preuzmi libmpv.lnk"
   Delete "$SMPROGRAMS\Lumo\Ukloni Lumo.lnk"
   RMDir "$SMPROGRAMS\Lumo"

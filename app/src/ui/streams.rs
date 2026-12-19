@@ -44,7 +44,7 @@ impl Entry {
         } else if s.yt_id.is_some() {
             line.push_str(" · YouTube");
         } else if s.url.is_none() && s.external_url.is_some() {
-            line.push_str(" · spoljni link");
+            line.push_str(lumo_core::i18n::tr(" · external link", " · spoljni link"));
         }
         let hash_line = s.info_hash.as_ref().map(|h| format!("infoHash: {h}"));
         let details: Vec<String> = [s.name.clone(), s.title.clone(), s.filename.clone(), s.url.clone().or(hash_line)].into_iter().flatten().filter(|x| !x.is_empty()).collect();
@@ -175,7 +175,7 @@ impl StreamsList {
         self.focused_once = false;
         self.current = -1;
         self.zone = 1;
-        self.status = "Tražim izvore…".into();
+        self.status = lumo_core::i18n::tr("Searching for streams…", "Tražim izvore…").into();
         let token = TOKENS.fetch_add(1, Ordering::SeqCst);
         self.token = token;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -195,11 +195,17 @@ impl StreamsList {
             };
             let addons = lumo_core::addon::api::stream_addons(&core.store, &type_, &vid);
             if addons.is_empty() {
-                send_status("Nijedan instalirani addon ne daje izvore za ovaj sadržaj.\nDodaj addon sa izvorima u Podešavanja → Addoni.".into());
+                send_status(
+                    lumo_core::i18n::tr(
+                        "No installed addon provides streams for this title.\nAdd a stream addon in Settings → Addons.",
+                        "Nijedan instalirani addon ne daje izvore za ovaj sadržaj.\nDodaj addon sa izvorima u Podešavanja → Addoni.",
+                    )
+                    .into(),
+                );
                 return;
             }
             let total = addons.len();
-            send_status(format!("Tražim izvore… (0/{total})"));
+            send_status(format!("{} (0/{total})", lumo_core::i18n::tr("Searching for streams…", "Tražim izvore…")));
             let hidden = core.prefs.hidden_qualities();
             let rx = lumo_core::addon::api::streams(addons, &type_, &vid);
             let (mut done, mut shown_total, mut hidden_count) = (0usize, 0usize, 0usize);
@@ -226,17 +232,28 @@ impl StreamsList {
                     let idx = b.index;
                     on_ui(move || with_list(owner, token, |l| l.insert(idx, items)));
                 }
-                let hidden_note = (hidden_count > 0).then(|| format!("Skriveno {hidden_count} izvora zbog podešavanja kvaliteta."));
+                let sr = lumo_core::i18n::is_sr();
+                let hidden_note = (hidden_count > 0).then(|| {
+                    if sr {
+                        format!("Skriveno {hidden_count} izvora zbog podešavanja kvaliteta.")
+                    } else {
+                        format!("{hidden_count} streams hidden by quality filter.")
+                    }
+                });
                 let st = if done < total {
-                    format!("Tražim izvore… ({done}/{total})")
+                    format!("{} ({done}/{total})", lumo_core::i18n::tr("Searching for streams…", "Tražim izvore…"))
                 } else if shown_total == 0 && hidden_count > 0 {
-                    format!("Nema izvora u izabranom kvalitetu (skriveno {hidden_count}).\nKvalitet menjaš u Podešavanjima.")
+                    if sr {
+                        format!("Nema izvora u izabranom kvalitetu (skriveno {hidden_count}).\nKvalitet menjaš u Podešavanjima.")
+                    } else {
+                        format!("No streams in selected quality ({hidden_count} hidden).\nChange quality filters in Settings.")
+                    }
                 } else if shown_total == 0 && !failed.is_empty() {
-                    format!("Nema izvora. Addoni nisu odgovorili: {}", failed.join(", "))
+                    format!("{}: {}", lumo_core::i18n::tr("No streams found. Addons did not respond", "Nema izvora. Addoni nisu odgovorili"), failed.join(", "))
                 } else if shown_total == 0 {
-                    "Nema pronađenih izvora.".into()
+                    lumo_core::i18n::tr("No streams found.", "Nema pronađenih izvora.").into()
                 } else if !failed.is_empty() {
-                    let mut v = vec![format!("Bez odgovora: {}", failed.join(", "))];
+                    let mut v = vec![format!("{}: {}", lumo_core::i18n::tr("No response from", "Bez odgovora"), failed.join(", "))];
                     if let Some(h) = hidden_note {
                         v.push(h);
                     }
@@ -264,7 +281,7 @@ impl StreamsList {
             }
         }
         self.qualities = QUALITY_ORDER.iter().copied().filter(|q| seen.contains(q)).collect();
-        let mut chips: Vec<SharedString> = vec!["Sve".into()];
+        let mut chips: Vec<SharedString> = vec![lumo_core::i18n::tr("All", "Sve").into()];
         if self.chips_shown() {
             chips.extend(self.qualities.iter().map(|q| SharedString::from(quality_name(q))));
         } else {
@@ -454,7 +471,11 @@ pub fn play(a: &App, ctx: &Ctx, e: &Entry, force_external: bool) {
 /// Preuzimanje izvora (direktan link / debrid ili torrent) u folder za preuzimanja.
 pub fn download(a: &App, ctx: &Ctx, e: &Entry) {
     let (ok, text) = playback::download_start(&a.core, ctx, &e.stream);
-    a.toast(&if ok { format!("{text} Prati ga u Biblioteka → Preuzimanja.") } else { text });
+    a.toast(&if ok {
+        format!("{text} {}", lumo_core::i18n::tr("Track it in Library → Downloads.", "Prati ga u Biblioteka → Preuzimanja."))
+    } else {
+        text
+    });
     #[cfg(target_os = "android")]
     if ok {
         crate::android::ask_notifications();
@@ -462,23 +483,24 @@ pub fn download(a: &App, ctx: &Ctx, e: &Entry) {
 }
 
 pub fn options(ctx: &Ctx, e: &Entry) {
+    use lumo_core::i18n::tr;
     let mut opts: Vec<(String, Action)> = vec![];
     {
         let (c, x) = (ctx.clone(), e.clone());
-        opts.push(("Pusti".into(), Box::new(move || play(&app(), &c, &x, false))));
+        opts.push((tr("Play", "Pusti").into(), Box::new(move || play(&app(), &c, &x, false))));
     }
     {
         let (c, x) = (ctx.clone(), e.clone());
-        opts.push(("Pusti u eksternom plejeru".into(), Box::new(move || play(&app(), &c, &x, true))));
+        opts.push((tr("Play in external player", "Pusti u eksternom plejeru").into(), Box::new(move || play(&app(), &c, &x, true))));
     }
     if e.downloadable {
         let (c, x) = (ctx.clone(), e.clone());
-        opts.push(("Preuzmi".into(), Box::new(move || download(&app(), &c, &x))));
+        opts.push((tr("Download", "Preuzmi").into(), Box::new(move || download(&app(), &c, &x))));
     }
     {
         let x = e.clone();
         opts.push((
-            "Detalji izvora".into(),
+            tr("Stream details", "Detalji izvora").into(),
             Box::new(move || dialogs::message(&x.stream.addon_name, &x.details)),
         ));
     }

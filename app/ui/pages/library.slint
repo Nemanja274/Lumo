@@ -1,5 +1,6 @@
 // Biblioteka (LibraryPage.qml): naslovi sa Moje liste u mreži postera; filteri; Kalendar i Preuzimanja.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { BackButton, TvButton, Chip } from "../widgets.slint";
 import { PosterGrid } from "../grid.slint";
@@ -11,7 +12,7 @@ export global LibraryState {
     in property <[string]> chips;
     in property <int> chip-selected;
     in property <string> empty-text;
-    in property <string> downloads-text: "Preuzimanja";
+    in property <string> downloads-text: Tr.t("Downloads", "Preuzimanja");
     // 0 nazad, 1 dugmad (0 kalendar, 1 preuzimanja), 2 čipovi, 3 mreža
     in property <int> zone;
     in property <int> index;
@@ -48,7 +49,7 @@ export component LibraryPage inherits FocusScope {
             }
             Text {
                 vertical-alignment: center;
-                text: "Biblioteka";
+                text: Tr.t("Library", "Biblioteka");
                 color: Theme.text;
                 font-size: Theme.sp(App.phone ? 22 : 26);
             }
@@ -59,7 +60,7 @@ export component LibraryPage inherits FocusScope {
             TvButton {
                 height: self.preferred-height;
                 y: (parent.height - self.height) / 2;
-                text: App.phone ? "" : "Kalendar";
+                text: App.phone ? "" : Tr.t("Calendar", "Kalendar");
                 icon: Icons.calendar;
                 focused: LibraryState.zone == 1 && LibraryState.index == 0;
                 clicked => { LibraryState.calendar(); }

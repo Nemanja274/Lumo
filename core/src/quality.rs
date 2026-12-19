@@ -26,6 +26,21 @@ pub const OPTIONS: [(&str, &str); 8] = [
     (CAM, "CAM / TS / SCR (loši snimci)"),
 ];
 
+pub const OPTIONS_EN: [(&str, &str); 8] = [
+    (UHD, "4K / 2160p"),
+    (FHD, "1080p"),
+    (HD, "720p"),
+    (SD, "480p and lower (SD)"),
+    (UNKNOWN, "Unknown resolution"),
+    (HDR, "HDR / Dolby Vision"),
+    (THREE_D, "3D"),
+    (CAM, "CAM / TS / SCR (low quality)"),
+];
+
+pub fn options() -> [(&'static str, &'static str); 8] {
+    if crate::i18n::is_sr() { OPTIONS } else { OPTIONS_EN }
+}
+
 pub const RESOLUTIONS: [&str; 5] = [UHD, FHD, HD, SD, UNKNOWN];
 
 struct Rx {

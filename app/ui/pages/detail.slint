@@ -1,6 +1,7 @@
 // Detalji (DetailPage.qml): pozadina, naslov, info, Moja lista / odgledano, opis;
 // desno izvori (film) ili sezone i epizode (serija). Telefon uspravno: zaglavlje sa slikom gore.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { BackButton, TvButton } from "../widgets.slint";
 import { StreamsView, EpisodesView } from "../lists.slint";
@@ -55,7 +56,7 @@ export global DetailState {
 
 // preuzet film: pušta se sa diska
 component LocalButton inherits TvButton {
-    text: "Pusti preuzeto";
+    text: Tr.t("Play downloaded", "Pusti preuzeto");
     icon: Icons.download-done;
     focused: DetailState.zone == 1 && DetailState.button == 2;
     clicked => { DetailState.play-local(); }
@@ -81,7 +82,7 @@ component Buttons inherits VerticalLayout {
             clicked => { DetailState.toggle-watchlist(); }
             // samo za merenje teksta trećeg dugmeta (ne crta se)
             measure := Text {
-                text: "Pusti preuzeto";
+                text: Tr.t("Play downloaded", "Pusti preuzeto");
                 font-size: Theme.sp(15);
                 visible: false;
             }
@@ -104,7 +105,7 @@ component RightPanel inherits Rectangle {
     title := Text {
         x: 0;
         y: 0;
-        text: DetailState.episodic ? "Epizode" : "Izvori";
+        text: DetailState.episodic ? Tr.t("Episodes", "Epizode") : Tr.t("Streams", "Izvori");
         color: Theme.text;
         font-size: root.title-size;
         font-weight: 700;

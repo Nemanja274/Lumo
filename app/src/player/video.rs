@@ -226,7 +226,7 @@ fn init(ui: &MainWindow, get_proc_address: &dyn Fn(&CStr) -> *const c_void) {
     }
     if r < 0 || rctx.is_null() {
         FAILED.with(|x| x.set(true));
-        emit(VideoEvent::Error(format!("OpenGL za video nije dostupan: {}", mpv::err_str(r))));
+        emit(VideoEvent::Error(format!("{}: {}", lumo_core::i18n::tr("OpenGL for video is unavailable", "OpenGL za video nije dostupan"), mpv::err_str(r))));
         return;
     }
     unsafe { (api.mpv_render_context_set_update_callback)(rctx, Some(on_update), std::ptr::null_mut()) };

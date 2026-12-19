@@ -161,13 +161,20 @@ fn disposition_name(v: Option<&str>) -> Option<String> {
 }
 
 fn err_text(e: &Fail) -> String {
+    use crate::i18n::tr;
     match e {
-        Fail::Http(HttpError::Status(c)) => format!("server je odgovorio greškom (HTTP {c})"),
-        Fail::Http(HttpError::Timeout) => "server ne odgovara".into(),
+        Fail::Http(HttpError::Status(c)) => {
+            if crate::i18n::is_sr() {
+                format!("server je odgovorio greškom (HTTP {c})")
+            } else {
+                format!("server returned an error (HTTP {c})")
+            }
+        }
+        Fail::Http(HttpError::Timeout) => tr("server is not responding", "server ne odgovara").into(),
         Fail::Http(e) => e.to_string(),
         Fail::Io(s) | Fail::User(s) => s.clone(),
-        Fail::Stopped => "zaustavljeno".into(),
-        Fail::Restart => "ponovo".into(),
+        Fail::Stopped => tr("stopped", "zaustavljeno").into(),
+        Fail::Restart => tr("retry", "ponovo").into(),
     }
 }
 
@@ -336,7 +343,7 @@ impl TorrentFetcher {
         }
         let dht = paths::cache_dir().join("download-dht.json");
         let s = torrent::engine::start_session(dir, Some(dht), TORRENT_PORT)
-            .map_err(|e| Fail::User(format!("Torrent sesija nije pokrenuta: {e}")))?;
+            .map_err(|e| Fail::User(format!("{}: {e}", crate::i18n::tr("Torrent session failed to start", "Torrent sesija nije pokrenuta"))))?;
         *g = Some(s.clone());
         Ok(s)
     }
@@ -417,7 +424,8 @@ impl TorrentFetcher {
         on_status: &mut dyn FnMut(&str, i64, i64, i64, i64),
         dest_for: &mut dyn FnMut(&str) -> PathBuf,
     ) -> Result<String, Fail> {
-        let h = valid_hash(&it.info_hash).ok_or_else(|| Fail::User("Izvor nema ispravan torrent (infoHash).".into()))?;
+        let h = valid_hash(&it.info_hash)
+            .ok_or_else(|| Fail::User(crate::i18n::tr("Source does not have a valid torrent (infoHash).", "Izvor nema ispravan torrent (infoHash).").into()))?;
         let d = staging.join(&h);
         std::fs::create_dir_all(&d)?;
         self.wanted.lock().entry(h.clone()).or_default().insert(it.id.clone(), -1);
@@ -443,13 +451,13 @@ impl TorrentFetcher {
                             jh.abort();
                             return Err(Fail::Stopped);
                         }
-                        on_status("Traženje peer-ova… (0)", it.done, it.size, 0, 0);
+                        on_status(crate::i18n::tr("Searching for peers… (0)", "Traženje peer-ova… (0)"), it.done, it.size, 0, 0);
                         std::thread::sleep(Duration::from_millis(500));
                     }
                     let handle = match rt().block_on(jh) {
                         Ok(Ok(AddTorrentResponse::Added(_, x))) | Ok(Ok(AddTorrentResponse::AlreadyManaged(_, x))) => x,
-                        Ok(Err(e)) => return Err(Fail::User(format!("Torrent nije moguće dodati: {e}"))),
-                        _ => return Err(Fail::User("Torrent nije moguće dodati.".into())),
+                        Ok(Err(e)) => return Err(Fail::User(format!("{}: {e}", crate::i18n::tr("Could not add torrent", "Torrent nije moguće dodati")))),
+                        _ => return Err(Fail::User(crate::i18n::tr("Could not add torrent.", "Torrent nije moguće dodati.").into())),
                     };
                     // lista fajlova sačuvana: nastavak posle ponovnog pokretanja ne čeka peer-ove za nju
                     if !tf.exists() {
@@ -461,12 +469,15 @@ impl TorrentFetcher {
                     handle
                 }
             };
-            let files = handle.with_metadata(|m| m.file_infos.clone()).map_err(|_| Fail::User("Lista fajlova torrenta nije dostupna.".into()))?;
+            let files = handle
+                .with_metadata(|m| m.file_infos.clone())
+                .map_err(|_| Fail::User(crate::i18n::tr("Torrent file list is not available.", "Lista fajlova torrenta nije dostupna.").into()))?;
             let entries: Vec<FileEntry> = files
                 .iter()
                 .map(|f| FileEntry { name: f.relative_filename.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: f.len, pad: f.attrs.padding })
                 .collect();
-            let idx = torrent::choose_file(&entries, Some(it.file_idx), Some(&it.file_hint)).ok_or_else(|| Fail::User("Torrent nema fajl za reprodukciju.".into()))?;
+            let idx = torrent::choose_file(&entries, Some(it.file_idx), Some(&it.file_hint))
+                .ok_or_else(|| Fail::User(crate::i18n::tr("Torrent has no playable file.", "Torrent nema fajl za reprodukciju.").into()))?;
             self.wanted.lock().entry(h.clone()).or_default().insert(it.id.clone(), idx as i64);
             self.apply(&h);
             let size = entries[idx].size as i64;
@@ -476,7 +487,7 @@ impl TorrentFetcher {
                 if !matches!(st.state, librqbit::TorrentStatsState::Initializing { .. }) {
                     break;
                 }
-                on_status("Provera već preuzetih delova…", it.done, size, 0, 0);
+                on_status(crate::i18n::tr("Checking existing data…", "Provera već preuzetih delova…"), it.done, size, 0, 0);
                 if stop.load(Ordering::SeqCst) {
                     return Err(Fail::Stopped);
                 }
@@ -485,23 +496,25 @@ impl TorrentFetcher {
             let done0 = handle.stats().file_progress.get(idx).copied().unwrap_or(0) as i64;
             let free = torrent::free_space(&d);
             if free > 0 && (free as i64) < size - done0 + RESERVE_BYTES as i64 {
-                return Err(Fail::User(format!(
-                    "Nema dovoljno prostora na disku (treba {}, slobodno {}).",
-                    human_size((size - done0).max(0) as u64),
-                    human_size(free)
-                )));
+                let need = human_size((size - done0).max(0) as u64);
+                let avail = human_size(free);
+                return Err(Fail::User(if crate::i18n::is_sr() {
+                    format!("Nema dovoljno prostora na disku (treba {need}, slobodno {avail}).")
+                } else {
+                    format!("Not enough disk space (need {need}, free {avail}).")
+                }));
             }
             loop {
                 let st = handle.stats();
                 if let Some(e) = &st.error {
-                    return Err(Fail::User(format!("Greška torrenta: {e}")));
+                    return Err(Fail::User(format!("{}: {e}", crate::i18n::tr("Torrent error", "Greška torrenta"))));
                 }
                 let done = st.file_progress.get(idx).copied().unwrap_or(0) as i64;
                 let (peers, rate) = match &st.live {
                     Some(l) => (l.snapshot.peer_stats.live as i64, (l.download_speed.mbps * 1024.0 * 1024.0) as i64),
                     None => (0, 0),
                 };
-                on_status(if peers > 0 { "" } else { "Čekanje na peer-ove…" }, done, size, rate, peers);
+                on_status(if peers > 0 { "" } else { crate::i18n::tr("Waiting for peers…", "Čekanje na peer-ove…") }, done, size, rate, peers);
                 if done >= size {
                     break;
                 }
@@ -555,7 +568,7 @@ impl TorrentFetcher {
             }
             std::thread::sleep(Duration::from_millis(250));
         }
-        Err(Fail::User(format!("Preuzeti fajl nije moguće premestiti: {last}")))
+        Err(Fail::User(format!("{}: {last}", crate::i18n::tr("Could not move downloaded file", "Preuzeti fajl nije moguće premestiti"))))
     }
 }
 
@@ -739,7 +752,7 @@ impl Downloads {
         if item.kind == "torrent" {
             match valid_hash(&item.info_hash) {
                 Some(h) => item.info_hash = h,
-                None => return (false, "Izvor nema ispravan torrent (infoHash).".into()),
+                None => return (false, crate::i18n::tr("Source does not have a valid torrent (infoHash).", "Izvor nema ispravan torrent (infoHash).").into()),
             }
         }
         let mut discard: Option<Item> = None;
@@ -750,10 +763,10 @@ impl Downloads {
             if let Some(cid) = cur_id {
                 let cur = st.items.get_mut(&cid).unwrap();
                 if cur.state == DONE && Path::new(&cur.path).exists() {
-                    return (false, "Već je preuzeto.".into());
+                    return (false, crate::i18n::tr("Already downloaded.", "Već je preuzeto.").into());
                 }
                 if cur.state == QUEUED || cur.state == RUNNING {
-                    return (false, "Već se preuzima.".into());
+                    return (false, crate::i18n::tr("Already downloading.", "Već se preuzima.").into());
                 }
                 // HTTP: i drugi link čuva preuzeti deo — pri nastavku se proverava da server daje fajl
                 // iste veličine, inače kreće ispočetka
@@ -794,7 +807,15 @@ impl Downloads {
         }
         self.changed(true);
         self.kick();
-        (true, if running < MAX_ACTIVE { "Preuzimanje je počelo." } else { "Dodato u red za preuzimanje." }.into())
+        (
+            true,
+            if running < MAX_ACTIVE {
+                crate::i18n::tr("Download started.", "Preuzimanje je počelo.")
+            } else {
+                crate::i18n::tr("Added to download queue.", "Dodato u red za preuzimanje.")
+            }
+            .into(),
+        )
     }
 
     pub fn pause(self: &Arc<Self>, id: &str) {
@@ -963,7 +984,7 @@ impl Downloads {
                 let it = st.items.get_mut(&id).unwrap();
                 it.state = RUNNING.into();
                 it.error.clear();
-                it.phase = "Pokretanje…".into();
+                it.phase = crate::i18n::tr("Starting…", "Pokretanje…").into();
                 let item = it.clone();
                 let ev = Arc::new(AtomicBool::new(false));
                 st.stops.insert(id.clone(), ev.clone());
@@ -1007,7 +1028,7 @@ impl Downloads {
                     }
                     Err(e) if !stopped => {
                         cur.state = FAILED.into();
-                        cur.error = format!("Greška: {}", err_text(e));
+                        cur.error = format!("{}: {}", crate::i18n::tr("Error", "Greška"), err_text(e));
                     }
                     _ => {}
                 }
@@ -1048,7 +1069,7 @@ impl Downloads {
                 Err(Fail::Restart) => {
                     restarts += 1;
                     if restarts > 2 {
-                        return Err(Fail::User("Server stalno vraća drugačiji fajl. Probaj drugi izvor.".into()));
+                        return Err(Fail::User(crate::i18n::tr("Server keeps returning a different file. Try another source.", "Server stalno vraća drugačiji fajl. Probaj drugi izvor.").into()));
                     }
                 }
                 Err(e @ (Fail::Stopped | Fail::User(_))) => return Err(e),
@@ -1067,23 +1088,29 @@ impl Downloads {
                             self.reset_part(&mut it, part);
                             restarts += 1;
                             if restarts > 2 {
-                                return Err(Fail::User("Server ne daje traženi deo fajla. Probaj drugi izvor.".into()));
+                                return Err(Fail::User(crate::i18n::tr("Server does not provide the requested file range. Try another source.", "Server ne daje traženi deo fajla. Probaj drugi izvor.").into()));
                             }
                             continue;
                         }
                     }
                     if let Fail::Http(HttpError::Status(c @ (401 | 403 | 404 | 410))) = &e {
                         if it.done > 0 || attempt > 0 {
-                            return Err(Fail::User(format!(
-                                "Link više ne važi (HTTP {c}). Pokreni preuzimanje ponovo iz liste izvora — nastaviće se gde je stalo."
-                            )));
+                            return Err(Fail::User(if crate::i18n::is_sr() {
+                                format!("Link više ne važi (HTTP {c}). Pokreni preuzimanje ponovo iz liste izvora — nastaviće se gde je stalo.")
+                            } else {
+                                format!("Link expired (HTTP {c}). Start the download again from the sources list — it will resume where it left off.")
+                            }));
                         }
                     }
                     attempt += 1;
                     if attempt > RETRIES {
-                        return Err(Fail::User(format!("Preuzimanje nije uspelo: {}", err_text(&e))));
+                        return Err(Fail::User(format!("{}: {}", crate::i18n::tr("Download failed", "Preuzimanje nije uspelo"), err_text(&e))));
                     }
-                    let phase = format!("Veza je prekinuta, ponovni pokušaj {attempt}/{RETRIES}…");
+                    let phase = if crate::i18n::is_sr() {
+                        format!("Veza je prekinuta, ponovni pokušaj {attempt}/{RETRIES}…")
+                    } else {
+                        format!("Connection lost, retrying {attempt}/{RETRIES}…")
+                    };
                     self.update(&it.id, |x| {
                         x.phase = phase;
                         x.speed = 0;
@@ -1140,7 +1167,7 @@ impl Downloads {
         if offset > 0 {
             headers.push(("Range".into(), format!("bytes={offset}-")));
         }
-        self.update(&it.id, |x| x.phase = "Povezivanje…".into());
+        self.update(&it.id, |x| x.phase = crate::i18n::tr("Connecting…", "Povezivanje…").into());
         self.changed(false);
         let hv: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let resp = http::open_stream(&it.url, &hv)?;
@@ -1152,17 +1179,21 @@ impl Downloads {
         let final_url = resp.url.clone();
         // stranica sa greškom ili porukom (HTTP 200) nije video
         if ctype.starts_with("text/") || ctype.contains("json") || ctype.contains("html") || ctype.contains("xml") {
-            return Err(Fail::User("Server nije vratio video (možda debrid još priprema fajl). Probaj kasnije ili drugi izvor.".into()));
+            return Err(Fail::User(crate::i18n::tr(
+                "Server did not return a video (debrid may still be preparing the file). Try again later or pick another source.",
+                "Server nije vratio video (možda debrid još priprema fajl). Probaj kasnije ili drugi izvor.",
+            ).into()));
         }
         let total: i64;
         if status == 206 && cr.is_some() {
+            let bad = crate::i18n::tr("invalid server response", "neispravan odgovor servera");
             let c = cr.unwrap();
             let c = c.trim();
-            let rest = c.strip_prefix("bytes").map(|r| r.trim_start()).ok_or_else(|| Fail::Io("neispravan odgovor servera".into()))?;
-            let (range, tot) = rest.split_once('/').ok_or_else(|| Fail::Io("neispravan odgovor servera".into()))?;
-            let start: i64 = range.split('-').next().and_then(|s| s.trim().parse().ok()).ok_or_else(|| Fail::Io("neispravan odgovor servera".into()))?;
+            let rest = c.strip_prefix("bytes").map(|r| r.trim_start()).ok_or_else(|| Fail::Io(bad.into()))?;
+            let (range, tot) = rest.split_once('/').ok_or_else(|| Fail::Io(bad.into()))?;
+            let start: i64 = range.split('-').next().and_then(|s| s.trim().parse().ok()).ok_or_else(|| Fail::Io(bad.into()))?;
             if start > offset {
-                return Err(Fail::Io("server je vratio pogrešan deo fajla".into()));
+                return Err(Fail::Io(crate::i18n::tr("server returned wrong file range", "server je vratio pogrešan deo fajla").into()));
             }
             offset = start;
             total = if tot.trim() == "*" { 0 } else { tot.trim().parse().unwrap_or(0) };
@@ -1178,11 +1209,13 @@ impl Downloads {
             return Err(Fail::Restart);
         }
         if total > 0 && it.expected > 0 && ((total - it.expected).abs() as f64) > it.expected as f64 * 0.1 {
-            return Err(Fail::User(format!(
-                "Server je vratio drugi fajl ({} umesto {}) — debrid možda još priprema video. Probaj kasnije.",
-                human_size(total as u64),
-                human_size(it.expected as u64)
-            )));
+            let got = human_size(total as u64);
+            let exp = human_size(it.expected as u64);
+            return Err(Fail::User(if crate::i18n::is_sr() {
+                format!("Server je vratio drugi fajl ({got} umesto {exp}) — debrid možda još priprema video. Probaj kasnije.")
+            } else {
+                format!("Server returned a different file ({got} instead of {exp}) — debrid may still be preparing the video. Try again later.")
+            }));
         }
         if it.path.is_empty() {
             let ext = ext_of(Some(&it.file_hint))
@@ -1214,11 +1247,13 @@ impl Downloads {
         if total > 0 {
             let free = torrent::free_space(part.parent().unwrap_or(Path::new(".")));
             if free > 0 && (free as i64) < total - offset + RESERVE_BYTES as i64 {
-                return Err(Fail::User(format!(
-                    "Nema dovoljno prostora na disku (treba {}, slobodno {}).",
-                    human_size((total - offset) as u64),
-                    human_size(free)
-                )));
+                let need = human_size((total - offset) as u64);
+                let avail = human_size(free);
+                return Err(Fail::User(if crate::i18n::is_sr() {
+                    format!("Nema dovoljno prostora na disku (treba {need}, slobodno {avail}).")
+                } else {
+                    format!("Not enough disk space (need {need}, free {avail}).")
+                }));
             }
         }
         let (p2, s2) = (it.path.clone(), it.size);
@@ -1295,12 +1330,12 @@ impl Downloads {
         it.done = done;
         res?;
         if total > 0 && done < total {
-            return Err(Fail::Io("veza je prekinuta pre kraja fajla".into()));
+            return Err(Fail::Io(crate::i18n::tr("connection dropped before end of file", "veza je prekinuta pre kraja fajla").into()));
         }
         if total == 0 {
             // bez najavljene dužine kraj veze izgleda isto kao kraj fajla
             if it.expected > 0 && (done as f64) < it.expected as f64 * 0.98 {
-                return Err(Fail::Io("veza je prekinuta pre kraja fajla".into()));
+                return Err(Fail::Io(crate::i18n::tr("connection dropped before end of file", "veza je prekinuta pre kraja fajla").into()));
             }
             it.size = done;
             self.update(&id, |x| x.size = done);

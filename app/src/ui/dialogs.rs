@@ -144,7 +144,7 @@ pub fn choose(title: &str, labels: &[String], selected: i32, on_pick: impl FnOnc
     d.on_pick = Some(OnPick::Pick(Box::new(on_pick)));
     d.index = selected.max(0);
     d.buttons = vec![None];
-    d.open(&ui, Kind::List, title, "", &["Otkaži".to_string()]);
+    d.open(&ui, Kind::List, title, "", &[lumo_core::i18n::tr("Cancel", "Otkaži").to_string()]);
     let g = ui.global::<Dialog>();
     g.set_options(strings(labels));
     g.set_radio(true);
@@ -166,9 +166,9 @@ pub fn multi(title: &str, labels: &[String], checked: &[bool], on_ok: impl FnOnc
         names.push(l);
         d.buttons.push(Some(f));
     }
-    names.push("Otkaži".into());
+    names.push(lumo_core::i18n::tr("Cancel", "Otkaži").into());
     d.buttons.push(None);
-    names.push("U redu".into());
+    names.push(lumo_core::i18n::tr("OK", "U redu").into());
     d.buttons.push(None); // poseban slučaj: potvrda kućica
     d.open(&ui, Kind::Multi, title, "", &names);
     let g = ui.global::<Dialog>();
@@ -178,10 +178,10 @@ pub fn multi(title: &str, labels: &[String], checked: &[bool], on_ok: impl FnOnc
 
 /// Potvrda: "Otkaži" + dugme sa akcijom (fokus na potvrdi).
 pub fn confirm(title: &str, message: &str, ok_text: &str, on_ok: impl FnOnce() + 'static) {
-    message_buttons(title, message, vec![("Otkaži".into(), None), (ok_text.to_string(), Some(Box::new(on_ok) as Action))]);
+    message_buttons(title, message, vec![(lumo_core::i18n::tr("Cancel", "Otkaži").into(), None), (ok_text.to_string(), Some(Box::new(on_ok) as Action))]);
 }
 
-/// Poruka sa dugmadima (podrazumevano "U redu").
+/// Poruka sa dugmadima (podrazumevano "OK" / "U redu").
 pub fn message_buttons(title: &str, message: &str, buttons: Vec<(String, Option<Action>)>) {
     let a = app();
     let ui = a.ui();
@@ -189,7 +189,7 @@ pub fn message_buttons(title: &str, message: &str, buttons: Vec<(String, Option<
     d.reset();
     let mut buttons = buttons;
     if buttons.is_empty() {
-        buttons.push(("U redu".into(), None));
+        buttons.push((lumo_core::i18n::tr("OK", "U redu").into(), None));
     }
     let names: Vec<String> = buttons.iter().map(|(l, _)| l.clone()).collect();
     d.buttons = buttons.into_iter().map(|(_, f)| f).collect();
@@ -225,7 +225,7 @@ pub fn input(title: &str, hint: &str, initial: &str, password: bool, on_ok: impl
     d.reset();
     d.on_input = Some(Box::new(on_ok));
     d.buttons = vec![None, None];
-    d.open(&ui, Kind::Input, title, "", &["Otkaži".to_string(), "U redu".to_string()]);
+    d.open(&ui, Kind::Input, title, "", &[lumo_core::i18n::tr("Cancel", "Otkaži").to_string(), lumo_core::i18n::tr("OK", "U redu").to_string()]);
     let g = ui.global::<Dialog>();
     g.set_hint1(hint.into());
     g.set_text1(initial.into());
@@ -240,15 +240,20 @@ pub fn login(on_ok: impl FnOnce(String, String) + 'static, opts: LoginOpts) {
     d.reset();
     d.on_login = Some(Box::new(on_ok));
     d.buttons = vec![None, None];
-    let title = opts.title.unwrap_or_else(|| "Stremio nalog".into());
-    let msg = opts
-        .message
-        .unwrap_or_else(|| "Lozinka se koristi samo za jednokratno preuzimanje liste addona i ne čuva se.".into());
-    let ok = opts.ok_label.unwrap_or_else(|| "Uvezi".into());
-    d.open(&ui, Kind::Login, &title, &msg, &["Otkaži".to_string(), ok]);
+    use lumo_core::i18n::tr;
+    let title = opts.title.unwrap_or_else(|| tr("Stremio account", "Stremio nalog").into());
+    let msg = opts.message.unwrap_or_else(|| {
+        tr(
+            "Your password is only used once to fetch your addon list and is never saved.",
+            "Lozinka se koristi samo za jednokratno preuzimanje liste addona i ne čuva se.",
+        )
+        .into()
+    });
+    let ok = opts.ok_label.unwrap_or_else(|| tr("Import", "Uvezi").into());
+    d.open(&ui, Kind::Login, &title, &msg, &[tr("Cancel", "Otkaži").to_string(), ok]);
     let g = ui.global::<Dialog>();
-    g.set_hint1("E-mail".into());
-    g.set_hint2("Lozinka".into());
+    g.set_hint1(tr("E-mail", "E-mail").into());
+    g.set_hint2(tr("Password", "Lozinka").into());
     g.set_text1(opts.email.unwrap_or_default().into());
 }
 

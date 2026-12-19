@@ -184,12 +184,19 @@ fn lib_names() -> &'static [&'static str] {
 
 /// Šta korisnik treba da uradi kad libmpv nije dostupan.
 pub fn missing_help() -> &'static str {
+    use lumo_core::i18n::tr;
     if cfg!(target_os = "android") {
-        "Paket aplikacije nema libmpv (napravi APK ponovo, vidi android/README.md)."
+        tr(
+            "The app package is missing libmpv (rebuild the APK, see android/README.md).",
+            "Paket aplikacije nema libmpv (napravi APK ponovo, vidi android/README.md).",
+        )
     } else if cfg!(windows) {
-        "Pokreni „Preuzmi libmpv“ iz Start menija (Lumo) ili ponovo pokreni instalaciju."
+        tr(
+            "Run \"Download libmpv\" from the Start menu (Lumo) or run the installer again.",
+            "Pokreni „Preuzmi libmpv“ iz Start menija (Lumo) ili ponovo pokreni instalaciju.",
+        )
     } else {
-        "Instaliraj mpv (na CachyOS-u: sudo pacman -S mpv)."
+        tr("Install mpv (on CachyOS: sudo pacman -S mpv).", "Instaliraj mpv (na CachyOS-u: sudo pacman -S mpv).")
     }
 }
 
@@ -198,7 +205,7 @@ pub fn api() -> Result<&'static Api, String> {
     API.get_or_init(|| {
         #[cfg(target_os = "android")]
         crate::android::ensure_ffmpeg_vm();
-        let mut last = String::from("libmpv nije pronađen");
+        let mut last = String::from(lumo_core::i18n::tr("libmpv not found", "libmpv nije pronađen"));
         let mut dirs: Vec<std::path::PathBuf> = vec![];
         if let Ok(exe) = std::env::current_exe() {
             if let Some(d) = exe.parent() {
@@ -287,7 +294,7 @@ impl Mpv {
         let api = api()?;
         let h = unsafe { (api.mpv_create)() };
         if h.is_null() {
-            return Err("mpv_create nije uspeo".into());
+            return Err(lumo_core::i18n::tr("mpv_create failed", "mpv_create nije uspeo").into());
         }
         Ok(Mpv { h, api, closing: AtomicBool::new(false) })
     }

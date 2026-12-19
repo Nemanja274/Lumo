@@ -295,7 +295,7 @@ fn current_os() -> &'static str {
 pub fn parse_release_json(v: &Value, os: &str, arch: &str, prefer_pacman: bool) -> Result<ReleaseInfo, String> {
     let tag = v.get("tag_name").and_then(Value::as_str).unwrap_or("").trim().to_string();
     if tag.is_empty() {
-        return Err("GitHub izdanje nema oznaku verzije.".into());
+        return Err(crate::i18n::tr("GitHub release has no version tag.", "GitHub izdanje nema oznaku verzije.").into());
     }
     let version = tag.trim_start_matches(['v', 'V']).to_string();
     let name = v.get("name").and_then(Value::as_str).unwrap_or(&tag).trim().to_string();
@@ -340,7 +340,9 @@ pub fn check_latest() -> Result<CheckResult, String> {
     let v = match http::get_json_h(&url, 12_000, false, &headers) {
         Ok(v) => v,
         Err(http::HttpError::Status(404)) => return Ok(CheckResult::UpToDate(CURRENT_VERSION.to_string())),
-        Err(http::HttpError::Status(403 | 429)) => return Err("GitHub ograničenje zahteva — probaj ponovo kasnije.".into()),
+        Err(http::HttpError::Status(403 | 429)) => {
+            return Err(crate::i18n::tr("GitHub rate limit reached — please try again later.", "GitHub ograničenje zahteva — probaj ponovo kasnije.").into())
+        }
         Err(e) => return Err(e.to_string()),
     };
     if v.get("draft").and_then(Value::as_bool).unwrap_or(false) {
@@ -413,7 +415,7 @@ pub fn download_asset(
     }
 
     if cancel.load(Ordering::Relaxed) {
-        return Err("Preuzimanje je otkazano.".into());
+        return Err(crate::i18n::tr("Download cancelled.", "Preuzimanje je otkazano.").into());
     }
 
     let resp = http::open_stream(url, &[("Accept", "application/octet-stream")]).map_err(|e| e.to_string())?;
@@ -424,7 +426,7 @@ pub fn download_asset(
         .unwrap_or(expected_size);
 
     let part = dir.join(format!("{safe}.part"));
-    let mut out = std::fs::File::create(&part).map_err(|e| format!("Nije moguće napraviti fajl: {e}"))?;
+    let mut out = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", crate::i18n::tr("Could not create file", "Nije moguće napraviti fajl")))?;
     let mut reader = resp.reader();
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
@@ -435,7 +437,7 @@ pub fn download_asset(
         if cancel.load(Ordering::Relaxed) {
             drop(out);
             let _ = std::fs::remove_file(&part);
-            return Err("Preuzimanje je otkazano.".into());
+            return Err(crate::i18n::tr("Download cancelled.", "Preuzimanje je otkazano.").into());
         }
         let n = match reader.read(&mut buf) {
             Ok(0) => break,
@@ -444,13 +446,13 @@ pub fn download_asset(
             Err(e) => {
                 drop(out);
                 let _ = std::fs::remove_file(&part);
-                return Err(format!("Prekid preuzimanja: {e}"));
+                return Err(format!("{}: {e}", crate::i18n::tr("Download interrupted", "Prekid preuzimanja")));
             }
         };
         if let Err(e) = out.write_all(&buf[..n]) {
             drop(out);
             let _ = std::fs::remove_file(&part);
-            return Err(format!("Greška pri upisu na disk: {e}"));
+            return Err(format!("{}: {e}", crate::i18n::tr("Disk write error", "Greška pri upisu na disk")));
         }
         done += n as u64;
         if last_cb.elapsed() >= Duration::from_millis(120) {
@@ -462,19 +464,19 @@ pub fn download_asset(
     if let Err(e) = out.flush() {
         drop(out);
         let _ = std::fs::remove_file(&part);
-        return Err(format!("Greška pri čuvanju fajla: {e}"));
+        return Err(format!("{}: {e}", crate::i18n::tr("Failed to save file", "Greška pri čuvanju fajla")));
     }
     drop(out);
 
     if expected_size > 0 && done != expected_size {
         let _ = std::fs::remove_file(&part);
-        return Err("Preuzeti fajl je nepotpun — probaj ponovo.".into());
+        return Err(crate::i18n::tr("Downloaded file is incomplete — please try again.", "Preuzeti fajl je nepotpun — probaj ponovo.").into());
     }
 
     let _ = std::fs::remove_file(&dest);
     if let Err(e) = std::fs::rename(&part, &dest) {
         let _ = std::fs::remove_file(&part);
-        return Err(format!("Greška pri premeštanju fajla: {e}"));
+        return Err(format!("{}: {e}", crate::i18n::tr("Failed to move file", "Greška pri premeštanju fajla")));
     }
     on_progress(done, total.max(done));
     Ok(dest)

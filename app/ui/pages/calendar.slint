@@ -1,6 +1,7 @@
 // Kalendar (CalendarPage.qml): kada izlaze epizode serija sa Moje liste. Levo mesec (dan sa
 // epizodama ima poster serije), desno spisak epizoda u mesecu po danima.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { BackButton, TvButton } from "../widgets.slint";
 import { Images } from "../images.slint";
@@ -86,7 +87,7 @@ export component CalendarPage inherits FocusScope {
             Text {
                 horizontal-stretch: 0;
                 vertical-alignment: center;
-                text: "Kalendar";
+                text: Tr.t("Calendar", "Kalendar");
                 color: Theme.text;
                 font-size: Theme.sp(App.phone ? 22 : 26);
             }
@@ -120,21 +121,21 @@ export component CalendarPage inherits FocusScope {
             TvButton {
                 height: self.preferred-height;
                 y: (parent.height - self.height) / 2;
-                text: "Danas";
+                text: Tr.t("Today", "Danas");
                 focused: CalendarState.zone == 3;
                 clicked => { CalendarState.today(); }
             }
             TvButton {
                 height: self.preferred-height;
                 y: (parent.height - self.height) / 2;
-                text: App.phone ? "" : "Osveži";
+                text: App.phone ? "" : Tr.t("Refresh", "Osveži");
                 icon: Icons.replay;
                 focused: CalendarState.zone == 4;
                 clicked => { CalendarState.refresh(); }
             }
             if CalendarState.refreshing && !App.phone: Text {
                 vertical-alignment: center;
-                text: "Učitavanje epizoda…";
+                text: Tr.t("Loading episodes…", "Učitavanje epizoda…");
                 color: Theme.text2;
                 font-size: Theme.sp(14);
             }

@@ -1,5 +1,6 @@
 // Početni ekran (HomePage.qml): LUMO + navigacija, redovi kataloga, Nastavi gledanje, Moja lista.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { NavButton, Spinner } from "../widgets.slint";
 import { RowsView } from "../rows.slint";
@@ -49,28 +50,28 @@ export component HomePage inherits FocusScope {
         // samo ikonice; natpis se vidi na dugmetu ispod miša ili u fokusu
         NavButton {
             y: (parent.height - self.height) / 2;
-            text: "Pretraga";
+            text: Tr.t("Search", "Pretraga");
             icon: Icons.search;
             focused: HomeState.zone == 0 && HomeState.nav == 0;
             clicked => { HomeState.nav-click(0); }
         }
         NavButton {
             y: (parent.height - self.height) / 2;
-            text: "Istraži";
+            text: Tr.t("Discover", "Istraži");
             icon: Icons.explore;
             focused: HomeState.zone == 0 && HomeState.nav == 1;
             clicked => { HomeState.nav-click(1); }
         }
         NavButton {
             y: (parent.height - self.height) / 2;
-            text: "Biblioteka";
+            text: Tr.t("Library", "Biblioteka");
             icon: Icons.library;
             focused: HomeState.zone == 0 && HomeState.nav == 2;
             clicked => { HomeState.nav-click(2); }
         }
         NavButton {
             y: (parent.height - self.height) / 2;
-            text: "Podešavanja";
+            text: Tr.t("Settings", "Podešavanja");
             icon: Icons.tune;
             focused: HomeState.zone == 0 && HomeState.nav == 3;
             clicked => { HomeState.nav-click(3); }

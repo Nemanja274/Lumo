@@ -48,19 +48,19 @@ fn refresh_list(a: &App) {
         let has = |n: &str| m.resources.iter().any(|r| r.name == n);
         let mut caps = vec![];
         if !m.catalogs.is_empty() {
-            caps.push("Katalozi");
+            caps.push(lumo_core::i18n::tr("Catalogs", "Katalozi"));
         }
         if has("meta") {
-            caps.push("Detalji");
+            caps.push(lumo_core::i18n::tr("Details", "Detalji"));
         }
         if has("stream") {
-            caps.push("Izvori");
+            caps.push(lumo_core::i18n::tr("Streams", "Izvori"));
         }
         if has("subtitles") {
-            caps.push("Titlovi");
+            caps.push(lumo_core::i18n::tr("Subtitles", "Titlovi"));
         }
         if m.configuration_required {
-            caps.push("⚠ zahteva konfiguraciju");
+            caps.push(lumo_core::i18n::tr("⚠ requires configuration", "⚠ zahteva konfiguraciju"));
         }
         rows.push(AddonRow {
             name: if m.version.is_empty() { m.name.clone() } else { format!("{}  v{}", m.name, m.version) }.into(),
@@ -119,20 +119,22 @@ fn done_msg(r: Result<String, String>, err_prefix: &str, fallback: &str) {
 }
 
 fn install(a: &App, url: String) {
-    set_status(a, "Instaliram…");
+    use lumo_core::i18n::tr;
+    set_status(a, tr("Installing…", "Instaliram…"));
     let core = a.core.clone();
     spawn(
         lumo_core::pool::net(),
-        move || core.store.install(&url).map(|ad| format!("Instaliran: {}", ad.name())).map_err(|e| e.to_string()),
-        |r| done_msg(r, "Greška: ", "addon nije dostupan"),
+        move || core.store.install(&url).map(|ad| format!("{}: {}", tr("Installed", "Instaliran"), ad.name())).map_err(|e| e.to_string()),
+        |r| done_msg(r, tr("Error: ", "Greška: "), tr("addon unavailable", "addon nije dostupan")),
     );
 }
 
 fn import_account(a: &App, email: String, pass: String) {
+    use lumo_core::i18n::{is_sr, tr};
     if email.trim().is_empty() || pass.is_empty() {
         return;
     }
-    set_status(a, "Prijavljivanje na Stremio…");
+    set_status(a, tr("Signing in to Stremio…", "Prijavljivanje na Stremio…"));
     let core = a.core.clone();
     spawn(
         lumo_core::pool::net(),
@@ -140,40 +142,50 @@ fn import_account(a: &App, email: String, pass: String) {
             let entries = lumo_core::stremio::api::fetch_addons(email.trim(), &pass).map_err(|e| e.to_string())?;
             let total = entries.len();
             let n = core.store.import_all(entries);
-            Ok(format!("Uvezeno novih addona: {n} (ukupno u nalogu: {total})"))
+            Ok(if is_sr() {
+                format!("Uvezeno novih addona: {n} (ukupno u nalogu: {total})")
+            } else {
+                format!("Imported {n} new addons (total on account: {total})")
+            })
         },
-        |r| done_msg(r, "Uvoz nije uspeo: ", "greška"),
+        |r| done_msg(r, tr("Import failed: ", "Uvoz nije uspeo: "), tr("error", "greška")),
     );
 }
 
 /// Povezan Stremio nalog: addoni bez ponovne prijave.
 fn import_session(a: &App) {
-    set_status(a, "Preuzimam addone sa Stremio naloga…");
+    use lumo_core::i18n::{is_sr, tr};
+    set_status(a, tr("Fetching addons from Stremio account…", "Preuzimam addone sa Stremio naloga…"));
     let core = a.core.clone();
     spawn(
         lumo_core::pool::net(),
         move || {
-            let key = core.stremio.auth_key().ok_or_else(|| "Nisi prijavljen na Stremio".to_string())?;
+            let key = core.stremio.auth_key().ok_or_else(|| tr("Not signed in to Stremio", "Nisi prijavljen na Stremio").to_string())?;
             let entries = lumo_core::stremio::api::addon_collection(&key).map_err(|e| e.to_string())?;
             let total = entries.len();
             let n = core.store.import_all(entries);
-            Ok(format!("Uvezeno novih addona: {n} (ukupno u nalogu: {total})"))
+            Ok(if is_sr() {
+                format!("Uvezeno novih addona: {n} (ukupno u nalogu: {total})")
+            } else {
+                format!("Imported {n} new addons (total on account: {total})")
+            })
         },
-        |r| done_msg(r, "Uvoz nije uspeo: ", "greška"),
+        |r| done_msg(r, tr("Import failed: ", "Uvoz nije uspeo: "), tr("error", "greška")),
     );
 }
 
 fn refresh_manifests(a: &App) {
-    set_status(a, "Osvežavam…");
+    use lumo_core::i18n::{is_sr, tr};
+    set_status(a, tr("Refreshing…", "Osvežavam…"));
     let core = a.core.clone();
     spawn(
         lumo_core::pool::bg(),
         move || {
             let n = core.store.refresh_manifests();
             if n > 0 {
-                format!("Ažurirano addona: {n}")
+                if is_sr() { format!("Ažurirano addona: {n}") } else { format!("Updated addons: {n}") }
             } else {
-                "Svi addoni su ažurni.".to_string()
+                tr("All addons are up to date.", "Svi addoni su ažurni.").to_string()
             }
         },
         |msg| done_msg(Ok(msg), "", ""),
@@ -182,7 +194,7 @@ fn refresh_manifests(a: &App) {
 
 fn press_button(a: &App, i: i32) {
     match i {
-        0 => dialogs::input("Dodaj addon", "https://…/manifest.json", "", false, |url| {
+        0 => dialogs::input(lumo_core::i18n::tr("Add addon", "Dodaj addon"), "https://…/manifest.json", "", false, |url| {
             if !url.trim().is_empty() {
                 install(&app(), url.trim().to_string());
             }
@@ -199,12 +211,13 @@ fn press_button(a: &App, i: i32) {
 }
 
 fn addon_menu(a: &App, i: i32) {
+    use lumo_core::i18n::{is_sr, tr};
     let Some(it) = a.addons.borrow().items.get(i.max(0) as usize).cloned() else { return };
     let (u1, u2, u3) = (it.url.clone(), it.url.clone(), it.url.clone());
     let name = it.plain_name.clone();
     let opts: Vec<(String, Action)> = vec![
         (
-            "Pomeri gore".into(),
+            tr("Move up", "Pomeri gore").into(),
             Box::new(move || {
                 let a = app();
                 a.core.store.move_by(&u1, -1);
@@ -217,7 +230,7 @@ fn addon_menu(a: &App, i: i32) {
             }),
         ),
         (
-            "Pomeri dole".into(),
+            tr("Move down", "Pomeri dole").into(),
             Box::new(move || {
                 let a = app();
                 a.core.store.move_by(&u2, 1);
@@ -231,9 +244,10 @@ fn addon_menu(a: &App, i: i32) {
             }),
         ),
         (
-            "Ukloni".into(),
+            tr("Remove", "Ukloni").into(),
             Box::new(move || {
-                dialogs::confirm("Ukloni addon", &format!("Ukloniti „{name}“?"), "Ukloni", move || {
+                let msg = if is_sr() { format!("Ukloniti „{name}“?") } else { format!("Remove \"{name}\"?") };
+                dialogs::confirm(tr("Remove addon", "Ukloni addon"), &msg, tr("Remove", "Ukloni"), move || {
                     let a = app();
                     a.core.store.remove(&u3);
                     a.bump();

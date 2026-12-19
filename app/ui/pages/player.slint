@@ -1,6 +1,7 @@
 // Plejer (PlayerPage.qml): video je ispod (mpv crta pre Slint elemenata); preko njega titl,
 // kontrole, uvod, lista epizoda. Logika je u Rust-u (player/controller.rs).
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Icon, BackButton, TvButton, PlayerRound, PlayerAction, Spinner } from "../widgets.slint";
 import { EpisodesView } from "../lists.slint";
@@ -42,7 +43,7 @@ export global PlayerState {
     in property <int> focus;
     // lista epizoda
     in property <bool> episodes-open;
-    in property <string> episodes-title: "Epizode";
+    in property <string> episodes-title: Tr.t("Episodes", "Epizode");
     in property <[string]> seasons;
     in property <int> season-index;
     in property <[Episode]> episodes;
@@ -263,7 +264,7 @@ component VolumeControl inherits HorizontalLayout {
             pct := Text {
                 color: Theme.text;
                 font-size: Theme.sp(13);
-                text: root.muted ? "Isključen" : root.volume + " %";
+                text: root.muted ? Tr.t("Muted", "Isključen") : root.volume + " %";
             }
         }
     }
@@ -391,20 +392,20 @@ export component PlayerPage inherits FocusScope {
         spacing: Theme.dp(16);
         Text {
             horizontal-alignment: center;
-            text: "Pušta se u eksternom plejeru";
+            text: Tr.t("Playing in external player", "Pušta se u eksternom plejeru");
             color: Theme.text;
             font-size: Theme.sp(22);
         }
         Text {
             horizontal-alignment: center;
-            text: "Torrent se preuzima dok je ova stranica otvorena.";
+            text: Tr.t("The torrent keeps streaming while this page is open.", "Torrent se preuzima dok je ova stranica otvorena.");
             color: Theme.text2;
             font-size: Theme.sp(15);
         }
         HorizontalLayout {
             alignment: center;
             TvButton {
-                text: "Završi";
+                text: Tr.t("Finish", "Završi");
                 focused: PlayerState.focus == 40;
                 clicked => { PlayerState.close(); }
             }
@@ -565,7 +566,7 @@ export component PlayerPage inherits FocusScope {
                         a-subs := PlayerAction {
                             compact: action-bar.compact;
                             icon: Icons.subtitles;
-                            text: "Titlovi";
+                            text: Tr.t("Subtitles", "Titlovi");
                             focused: PlayerState.focus == 10;
                             clicked => { PlayerState.subtitles(); }
                         }
@@ -579,21 +580,21 @@ export component PlayerPage inherits FocusScope {
                         a-resize := PlayerAction {
                             compact: action-bar.compact;
                             icon: Icons.aspect;
-                            text: "Prikaz";
+                            text: Tr.t("Aspect", "Prikaz");
                             focused: PlayerState.focus == 12;
                             clicked => { PlayerState.resize(); }
                         }
                         a-ext := PlayerAction {
                             compact: action-bar.compact;
                             icon: Icons.external;
-                            text: "Eksterni";
+                            text: Tr.t("External", "Eksterni");
                             focused: PlayerState.focus == 13;
                             clicked => { PlayerState.external(); }
                         }
                         a-full := PlayerAction {
                             compact: action-bar.compact;
                             icon: PlayerState.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
-                            text: "Ceo ekran";
+                            text: Tr.t("Fullscreen", "Ceo ekran");
                             focused: PlayerState.focus == 14;
                             clicked => { PlayerState.toggle-fullscreen(); }
                         }
@@ -607,14 +608,14 @@ export component PlayerPage inherits FocusScope {
                         if PlayerState.has-episodes: PlayerAction {
                             compact: action-bar.compact;
                             icon: Icons.episodes;
-                            text: "Epizode";
+                            text: Tr.t("Episodes", "Epizode");
                             focused: PlayerState.focus == 15;
                             clicked => { PlayerState.show-episodes(); }
                         }
                         if PlayerState.has-next: PlayerAction {
                             compact: action-bar.compact;
                             icon: Icons.next;
-                            text: "Sledeća";
+                            text: Tr.t("Next", "Sledeća");
                             focused: PlayerState.focus == 16;
                             clicked => { PlayerState.next(); }
                         }
@@ -658,7 +659,7 @@ export component PlayerPage inherits FocusScope {
             }
             Text {
                 vertical-alignment: center;
-                text: "Preskoči uvod";
+                text: Tr.t("Skip intro", "Preskoči uvod");
                 font-size: Theme.sp(16);
                 font-weight: 700;
                 color: skip.lit ? Theme.accent-ink : Theme.text;

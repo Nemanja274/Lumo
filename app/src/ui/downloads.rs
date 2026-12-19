@@ -59,7 +59,9 @@ fn row_of(i: DlItem, group: Option<&str>) -> Row {
         i.video_id.clone()
     };
     let missing = i.state == dl::DONE && !Path::new(&i.path).exists();
-    let group = group.map(String::from).unwrap_or_else(|| if movie { "Filmovi".into() } else { i.name.clone() });
+    let group = group
+        .map(String::from)
+        .unwrap_or_else(|| if movie { lumo_core::i18n::tr("Movies", "Filmovi").into() } else { i.name.clone() });
     Row { item: i, group, missing, line }
 }
 
@@ -69,18 +71,20 @@ fn build(a: &App) -> (Vec<Row>, usize, usize) {
     active.sort_by_key(|i| i.added);
     done.sort_by(|x, y| (x.type_ == "movie", x.name.to_lowercase(), x.season, x.episode).cmp(&(y.type_ == "movie", y.name.to_lowercase(), y.season, y.episode)));
     let (na, nd) = (active.len(), done.len());
-    let mut rows: Vec<Row> = active.into_iter().map(|i| row_of(i, Some("U toku"))).collect();
+    let in_prog = lumo_core::i18n::tr("In progress", "U toku");
+    let mut rows: Vec<Row> = active.into_iter().map(|i| row_of(i, Some(in_prog))).collect();
     rows.extend(done.into_iter().map(|i| row_of(i, None)));
     (rows, na, nd)
 }
 
 fn dl_row(r: &Row, show_group: bool) -> DlRow {
     let i = &r.item;
+    let in_prog = lumo_core::i18n::tr("In progress", "U toku");
     DlRow {
         id: i.id.as_str().into(),
         group: r.group.as_str().into(),
         show_group,
-        line: if r.group == "U toku" && i.type_ != "movie" { format!("{} · {}", i.name, r.line) } else { r.line.clone() }.into(),
+        line: if r.group == in_prog && i.type_ != "movie" { format!("{} · {}", i.name, r.line) } else { r.line.clone() }.into(),
         status: playback::dl_status(i).into(),
         state: i.state.as_str().into(),
         progress: i.progress() as f32,
@@ -100,7 +104,11 @@ fn refresh(a: &App) {
     let (rows, na, nd) = build(a);
     let root = a.core.downloads.root().to_string_lossy().to_string();
     let info = if na > 0 || nd > 0 {
-        format!("{root}   ·   {}{nd} preuzeto", if na > 0 { format!("{na} u toku · ") } else { String::new() })
+        if lumo_core::i18n::is_sr() {
+            format!("{root}   ·   {}{nd} preuzeto", if na > 0 { format!("{na} u toku · ") } else { String::new() })
+        } else {
+            format!("{root}   ·   {}{nd} downloaded", if na > 0 { format!("{na} in progress · ") } else { String::new() })
+        }
     } else {
         root
     };
@@ -179,7 +187,7 @@ pub fn open_folder(a: &App, file: Option<&str>) {
     };
     let _ = std::fs::create_dir_all(&target);
     if !crate::platform::open_folder(&target, file.filter(|f| !f.is_empty()).map(Path::new)) {
-        a.toast("Folder nije moguće otvoriti.");
+        a.toast(lumo_core::i18n::tr("Could not open folder.", "Folder nije moguće otvoriti."));
     }
 }
 
@@ -209,7 +217,10 @@ fn primary(a: &App, i: i32) {
     let it = &r.item;
     if it.state == dl::DONE {
         if r.missing {
-            a.toast("Fajl nije dostupan (disk nije povezan ili je folder obrisan).");
+            a.toast(lumo_core::i18n::tr(
+                "File unavailable (drive disconnected or folder deleted).",
+                "Fajl nije dostupan (disk nije povezan ili je folder obrisan).",
+            ));
         } else {
             play(a, it);
         }
@@ -222,38 +233,46 @@ fn primary(a: &App, i: i32) {
 
 /// Radnje rade nad samom stavkom (ne nad pozicijom: spisak se menja dok je meni otvoren).
 fn ask_delete(a: &App, r: &Row) {
+    use lumo_core::i18n::{is_sr, tr};
     let id = r.item.id.clone();
     let what = r.what();
     if r.item.state == dl::DONE && r.missing {
         a.core.downloads.remove(&id, false);
     } else if r.item.state == dl::DONE {
-        dialogs::confirm("Obriši", &format!("Obrisati preuzet fajl „{what}“ sa diska?"), "Obriši", move || app().core.downloads.remove(&id, true));
+        let msg = if is_sr() { format!("Obrisati preuzet fajl „{what}“ sa diska?") } else { format!("Delete downloaded file \"{what}\" from disk?") };
+        dialogs::confirm(tr("Delete", "Obriši"), &msg, tr("Delete", "Obriši"), move || app().core.downloads.remove(&id, true));
     } else {
-        dialogs::confirm("Otkaži", &format!("Otkazati preuzimanje „{what}“? Preuzeti deo se briše."), "Otkaži", move || app().core.downloads.remove(&id, true));
+        let msg = if is_sr() {
+            format!("Otkazati preuzimanje „{what}“? Preuzeti deo se briše.")
+        } else {
+            format!("Cancel download \"{what}\"? Partial data will be deleted.")
+        };
+        dialogs::confirm(tr("Cancel", "Otkaži"), &msg, tr("Cancel", "Otkaži"), move || app().core.downloads.remove(&id, true));
     }
 }
 
 fn options(a: &App, i: i32) {
+    use lumo_core::i18n::tr;
     let Some(r) = row(a, i) else { return };
     let it = r.item.clone();
     let mut opts: Vec<(String, Action)> = vec![];
     let done_ok = it.state == dl::DONE && !r.missing;
     if done_ok {
         let x = it.clone();
-        opts.push(("Pusti".into(), Box::new(move || play(&app(), &x))));
+        opts.push((tr("Play", "Pusti").into(), Box::new(move || play(&app(), &x))));
     }
     if it.state == dl::RUNNING || it.state == dl::QUEUED {
         let id = it.id.clone();
-        opts.push(("Pauziraj".into(), Box::new(move || app().core.downloads.pause(&id))));
+        opts.push((tr("Pause", "Pauziraj").into(), Box::new(move || app().core.downloads.pause(&id))));
     }
     if it.state == dl::PAUSED || it.state == dl::FAILED {
         let id = it.id.clone();
-        opts.push(("Nastavi".into(), Box::new(move || app().core.downloads.resume(&id))));
+        opts.push((tr("Resume", "Nastavi").into(), Box::new(move || app().core.downloads.resume(&id))));
     }
     {
         let x = it.clone();
         opts.push((
-            if it.type_ == "movie" { "Otvori film" } else { "Otvori seriju" }.into(),
+            if it.type_ == "movie" { tr("Open movie", "Otvori film") } else { tr("Open series", "Otvori seriju") }.into(),
             Box::new(move || {
                 let m = PItem { id: x.meta_id.clone(), type_: x.type_.clone(), name: x.name.clone(), poster: x.poster.clone(), background: x.background.clone(), ..Default::default() };
                 let focus = if x.type_ == "movie" { "" } else { x.video_id.as_str() };
@@ -264,20 +283,20 @@ fn options(a: &App, i: i32) {
     if done_ok {
         if HAS_FOLDER {
             let p = it.path.clone();
-            opts.push(("Prikaži u folderu".into(), Box::new(move || open_folder(&app(), Some(&p)))));
+            opts.push((tr("Show in folder", "Prikaži u folderu").into(), Box::new(move || open_folder(&app(), Some(&p)))));
         }
         let id = it.id.clone();
-        opts.push(("Ukloni sa spiska (fajl ostaje)".into(), Box::new(move || app().core.downloads.remove(&id, false))));
+        opts.push((tr("Remove from list (keep file)", "Ukloni sa spiska (fajl ostaje)").into(), Box::new(move || app().core.downloads.remove(&id, false))));
     }
     {
         let r2 = r.clone();
         opts.push((
             if r.missing {
-                "Ukloni sa spiska"
+                tr("Remove from list", "Ukloni sa spiska")
             } else if it.state == dl::DONE {
-                "Obriši fajl"
+                tr("Delete file", "Obriši fajl")
             } else {
-                "Otkaži preuzimanje"
+                tr("Cancel download", "Otkaži preuzimanje")
             }
             .into(),
             Box::new(move || ask_delete(&app(), &r2)),

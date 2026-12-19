@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use crate::{durable, paths};
 
 pub const SUB_SIZE_NAMES: [&str; 5] = ["Vrlo mala", "Mala", "Srednja", "Velika", "Vrlo velika"];
+pub const SUB_SIZE_NAMES_EN: [&str; 5] = ["Very small", "Small", "Medium", "Large", "Very large"];
 /// Visina slova u pikselima za 1080p sliku (plejer skalira prema stvarnoj visini).
 pub const SUB_SIZES: [f32; 5] = [18.0, 22.0, 28.0, 34.0, 42.0];
 
@@ -14,12 +15,24 @@ pub const INTRO_OFF: i64 = 0;
 pub const INTRO_BUTTON: i64 = 1;
 pub const INTRO_AUTO: i64 = 2;
 pub const INTRO_NAMES: [&str; 3] = ["Isključeno", "Dugme „Preskoči uvod“", "Automatski"];
+pub const INTRO_NAMES_EN: [&str; 3] = ["Off", "\"Skip intro\" button", "Automatic"];
 
 /// Bafer za video (mpv keš unapred). 0 = automatski.
 pub const BUFFER_OPTIONS_MB: [i64; 5] = [0, 64, 150, 400, 1024];
 
 pub const HWDEC_VALUES: [&str; 3] = ["auto-safe", "auto-copy-safe", "no"];
 pub const HWDEC_NAMES: [&str; 3] = ["Automatski (preporučeno)", "Kompatibilni režim (kopiranje)", "Isključeno (procesor)"];
+pub const HWDEC_NAMES_EN: [&str; 3] = ["Automatic (recommended)", "Compatibility mode (copy-back)", "Off (CPU)"];
+
+pub fn sub_size_names() -> [&'static str; 5] {
+    if crate::i18n::is_sr() { SUB_SIZE_NAMES } else { SUB_SIZE_NAMES_EN }
+}
+pub fn intro_names() -> [&'static str; 3] {
+    if crate::i18n::is_sr() { INTRO_NAMES } else { INTRO_NAMES_EN }
+}
+pub fn hwdec_names() -> [&'static str; 3] {
+    if crate::i18n::is_sr() { HWDEC_NAMES } else { HWDEC_NAMES_EN }
+}
 
 pub struct Prefs {
     path: PathBuf,
@@ -36,7 +49,9 @@ impl Prefs {
             Ok(Some(Value::Object(m))) => m,
             _ => Map::new(),
         };
-        Prefs { path, d: RwLock::new(d) }
+        let p = Prefs { path, d: RwLock::new(d) };
+        crate::i18n::set_lang(&p.ui_lang());
+        p
     }
 
     fn get(&self, key: &str) -> Option<Value> {
@@ -86,9 +101,20 @@ impl Prefs {
 
     // --- vrednosti -------------------------------------------------------------------------
 
-    /// Jezici titlova po prioritetu, npr. "srp,hrv,bos,eng".
+    /// Jezik korisničkog interfejsa ("en" podrazumevano, ili "sr").
+    pub fn ui_lang(&self) -> String {
+        let v = self.get_str("ui_lang", "en").to_lowercase();
+        if crate::i18n::LANGS.contains(&v.as_str()) { v } else { "en".into() }
+    }
+    pub fn set_ui_lang(&self, v: &str) {
+        let clean = if crate::i18n::LANGS.contains(&v) { v } else { "en" };
+        self.set("ui_lang", Value::from(clean));
+        crate::i18n::set_lang(clean);
+    }
+
+    /// Jezici titlova po prioritetu, podrazumevano "eng".
     pub fn sub_langs(&self) -> String {
-        self.get_str("sub_langs", "srp,hrv,bos,eng")
+        self.get_str("sub_langs", "eng")
     }
     pub fn set_sub_langs(&self, v: &str) {
         self.set("sub_langs", Value::from(v));

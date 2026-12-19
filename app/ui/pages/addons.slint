@@ -1,5 +1,6 @@
 // Addoni (AddonsPage.qml): dodavanje preko linka, uvoz iz Stremio naloga, osvežavanje, redosled.
 import { Theme } from "../theme.slint";
+import { Tr } from "../i18n.slint";
 import { BackButton, TvButton, ListCard } from "../widgets.slint";
 import { AddonRow, Page } from "../structs.slint";
 import { Keys, App } from "../app.slint";
@@ -43,7 +44,7 @@ export component AddonsPage inherits FocusScope {
             }
             Text {
                 vertical-alignment: center;
-                text: "Addoni";
+                text: Tr.t("Addons", "Addoni");
                 color: Theme.text;
                 font-size: Theme.sp(App.phone ? 24 : 28);
             }
@@ -53,19 +54,19 @@ export component AddonsPage inherits FocusScope {
         }
         TvButton {
             block: true;
-            text: "Dodaj preko linka";
+            text: Tr.t("Add from URL", "Dodaj preko linka");
             focused: AddonsState.zone == 1 && AddonsState.index == 0;
             clicked => { AddonsState.add(); }
         }
         TvButton {
             block: true;
-            text: "Uvezi iz Stremio naloga";
+            text: Tr.t("Import from Stremio account", "Uvezi iz Stremio naloga");
             focused: AddonsState.zone == 1 && AddonsState.index == 1;
             clicked => { AddonsState.import(); }
         }
         TvButton {
             block: true;
-            text: "Osveži addone";
+            text: Tr.t("Refresh addons", "Osveži addone");
             focused: AddonsState.zone == 1 && AddonsState.index == 2;
             clicked => { AddonsState.refresh(); }
         }
@@ -77,7 +78,10 @@ export component AddonsPage inherits FocusScope {
                 x: Theme.dp(16);
                 y: Theme.dp(16);
                 width: parent.width - Theme.dp(32);
-                text: "Addon dodaješ linkom do njegovog manifest.json (npr. iz Stremio kataloga addona), ili uvozom svih addona iz Stremio naloga.\n\nRedosled je prioritet: detalji se uzimaju iz prvog addona koji ih ima, a izvori se prikazuju redom addona.";
+                text: Tr.t(
+                    "Add an addon using the URL to its manifest.json (e.g. from the Stremio addon catalog), or import all addons from your Stremio account.\n\nOrder sets priority: details come from the first addon that has them, and streams are shown in addon order.",
+                    "Addon dodaješ linkom do njegovog manifest.json (npr. iz Stremio kataloga addona), ili uvozom svih addona iz Stremio naloga.\n\nRedosled je prioritet: detalji se uzimaju iz prvog addona koji ih ima, a izvori se prikazuju redom addona."
+                );
                 color: Theme.text;
                 font-size: Theme.sp(14);
                 wrap: word-wrap;

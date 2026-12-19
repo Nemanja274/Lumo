@@ -245,7 +245,7 @@ impl Video {
         Some(Video {
             title: jstr(o, "name")
                 .or_else(|| jstr(o, "title"))
-                .unwrap_or_else(|| ep.map(|e| format!("Epizoda {e}")).unwrap_or_else(|| i.clone())),
+                .unwrap_or_else(|| ep.map(|e| format!("{} {e}", crate::i18n::tr("Episode", "Epizoda"))).unwrap_or_else(|| i.clone())),
             season: jint(o, "season"),
             episode: ep,
             released: jstr(o, "released").or_else(|| jstr(o, "firstAired")),
