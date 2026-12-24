@@ -14,6 +14,8 @@ export global DiscoverState {
     in property <int> catalog-selected;
     in property <[string]> genres;
     in property <int> genre-selected: -1;
+    in property <[bool]> genres-selected;
+    in property <string> genre-summary;
     in property <[Poster]> items;
     in property <bool> loading;
     in property <string> message;
@@ -68,6 +70,23 @@ export component DiscoverPage inherits FocusScope {
                 focus-index: DiscoverState.zone == 1 ? DiscoverState.chip-focus : -1;
                 picked(i) => { DiscoverState.pick-type(i); }
             }
+            if DiscoverState.genre-summary != "" && !App.phone: Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: Theme.dp(32);
+                width: sum-txt.preferred-width + Theme.dp(24);
+                border-radius: self.height / 2;
+                background: Theme.chip-selected;
+                border-width: 1px;
+                border-color: Theme.accent;
+                sum-txt := Text {
+                    text: DiscoverState.genre-summary;
+                    color: Theme.accent;
+                    font-size: Theme.sp(13);
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
         }
         if DiscoverState.catalogs.length > 0: ChipBar {
             chips: DiscoverState.catalogs;
@@ -78,8 +97,16 @@ export component DiscoverPage inherits FocusScope {
         if DiscoverState.genres.length > 0: ChipBar {
             chips: DiscoverState.genres;
             selected: DiscoverState.genre-selected;
+            selected-list: DiscoverState.genres-selected;
             focus-index: DiscoverState.zone == 3 ? DiscoverState.chip-focus : -1;
             picked(i) => { DiscoverState.pick-genre(i); }
+        }
+        if DiscoverState.genre-summary != "" && App.phone: Text {
+            text: DiscoverState.genre-summary;
+            color: Theme.accent;
+            font-size: Theme.sp(13);
+            font-weight: 600;
+            overflow: elide;
         }
     }
     grid := PosterGrid {

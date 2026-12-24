@@ -81,7 +81,13 @@ impl Core {
         let mut c = self.meta_cache.lock();
         c.shift_remove(key);
         c.insert(key.to_string(), m);
-        let limit = if cfg!(target_os = "android") { 8 } else { 24 };
+        let limit = if lumo_core::prefs::is_low_ram_android() {
+            4
+        } else if cfg!(target_os = "android") {
+            8
+        } else {
+            24
+        };
         while c.len() > limit {
             c.shift_remove_index(0);
         }
@@ -901,6 +907,8 @@ pub fn app_visible(visible: bool) {
         crate::ui::images::set_suspended(ui.as_ref(), true);
         a.core.cache_clear();
         lumo_core::torrent::engine().trim_idle();
+        #[cfg(target_os = "android")]
+        crate::android::purge_allocator();
         // sve na disk odmah (Android ume da ugasi proces u pozadini bez upozorenja)
         let core = a.core.clone();
         std::thread::spawn(move || {
@@ -936,6 +944,9 @@ pub fn trim_memory(level: i32) {
         // RUNNING_MODERATE (5) -> 50 %, RUNNING_LOW (10) -> 25 % najnovijih slika na ekranu
         g.trim_to_fraction(if level >= 10 { 4 } else { 2 });
     }
+    drop(g);
+    #[cfg(target_os = "android")]
+    crate::android::purge_allocator();
 }
 
 /// Android: sistemu fali memorije — slike iz memorije i keš detalja se oslobađaju.

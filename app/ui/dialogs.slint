@@ -228,6 +228,12 @@ export component DialogView inherits FocusScope {
     changed wants-scope => { root.take-focus(); }
     property <int> seq: Dialog.seq;
     changed seq => { root.take-focus(); }
+    capture-key-pressed(e) => {
+        if (Dialog.kind >= 4 && Dialog.zone == 0 && (e.text == Key.DownArrow || e.text == Key.UpArrow)) {
+            return Dialog.key(e.text, e.modifiers.shift) ? EventResult.accept : EventResult.reject;
+        }
+        return EventResult.reject;
+    }
     key-pressed(e) => {
         return Dialog.key(e.text, e.modifiers.shift) ? EventResult.accept : EventResult.reject;
     }

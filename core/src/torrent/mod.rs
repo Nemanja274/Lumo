@@ -42,13 +42,14 @@ pub fn rt() -> &'static tokio::runtime::Runtime {
         } else {
             std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(2, 4)
         };
+        let low = crate::prefs::is_low_ram_android();
         let mut b = tokio::runtime::Builder::new_multi_thread();
         b.worker_threads(n)
             .thread_name("lumo-torrent")
-            .max_blocking_threads(if cfg!(target_os = "android") { 6 } else { 16 })
+            .max_blocking_threads(if low { 4 } else if cfg!(target_os = "android") { 6 } else { 16 })
             .enable_all();
         if cfg!(target_os = "android") {
-            b.thread_stack_size(512 * 1024);
+            b.thread_stack_size(if low { 256 * 1024 } else { 512 * 1024 });
         }
         b.build().expect("tokio runtime")
     })

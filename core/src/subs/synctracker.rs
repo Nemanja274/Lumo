@@ -354,8 +354,9 @@ impl SyncTracker {
     fn copy_masked(&self, tl: &SpeechTimeline, sf: i64, to: i64) -> Vec<f32> {
         let mut ssp = tl.copy(sf, to);
         if let Some((lo, hi)) = self.intro_range_f {
-            let a = (lo - sf).max(0) as usize;
-            let b = (hi - sf).clamp(0, ssp.len() as i64) as usize;
+            let len = ssp.len() as i64;
+            let a = (lo - sf).clamp(0, len) as usize;
+            let b = (hi - sf).clamp(a as i64, len) as usize;
             for v in &mut ssp[a..b] {
                 *v = f32::NAN;
             }
@@ -1246,6 +1247,26 @@ mod tests {
         assert!(tr.locked, "stvarni veliki pomak od +55 s mora da se zaključa");
         let off = tr.seg_at(200_000).unwrap().offset_ms;
         assert!((off - 55_000).abs() <= 200, "očekivano +55000 ms, dobijeno {off} ms");
+    }
+
+    /// Cold-open scenario (npr. Georgie & Mandy's First Marriage S1E1): uvodna špica je na 60..90 s,
+    /// a tek je odslušano 2 s (~93 okvira) na početku epizode -> copy_masked ne sme da paniči!
+    #[test]
+    fn cold_open_intro_after_heard_does_not_panic() {
+        let tl = SpeechTimeline::new();
+        for f in 0..93 {
+            tl.put(f, -2.5);
+        }
+        let mut tr = SyncTracker::new(vec![1_000, 5_000, 100_000], vec![3_000, 8_000, 104_000]);
+        tr.set_intro_range(Some((60_000, 90_000)));
+        // copy_masked sa kratkim prozorom daleko pre intro_range (lo = 2900 > len = 93)
+        let masked = tr.copy_masked(&tl, 0, 93);
+        assert_eq!(masked.len(), 93);
+        assert!(masked.iter().all(|v| !v.is_nan()));
+        // i potpuni update tokom prvih 5 s ne sme da paniči
+        for s in (0..=5_000).step_by(500) {
+            let _ = tr.update(&tl, s, 1_860);
+        }
     }
 }
 

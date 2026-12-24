@@ -6,6 +6,7 @@ import { Icons } from "icons.slint";
 import { Icon } from "widgets.slint";
 import { PosterCard } from "poster.slint";
 import { Row, Poster } from "structs.slint";
+import { App } from "app.slint";
 
 export component CatalogRow inherits Rectangle {
     in property <Row> data;
@@ -30,7 +31,7 @@ export component CatalogRow inherits Rectangle {
     property <int> hover-index: -1;
     // vidljiv deo reda (za slike i virtuelizaciju)
     property <length> view-x: -list.content-x;
-    property <length> margin: card-w * 4;
+    property <length> margin: App.android ? card-w * 1.5 : card-w * 4;
 
     height: Theme.dp(12) + title.preferred-height + list-h;
 
@@ -146,7 +147,7 @@ export component RowsView inherits Rectangle {
     callback menu(int, int);
     callback remove(int, int);
     callback scrolled(int, length);
-    property <length> margin: self.height;
+    property <length> margin: App.android ? self.height * 0.35 : self.height;
 
     function keep-visible(top: length, h: length) {
         if (flick.height <= 0) {

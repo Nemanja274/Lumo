@@ -21,14 +21,38 @@ pub const PRELOAD_TAIL_BYTES: u64 = 2 * 1024 * 1024;
 pub const METADATA_TIMEOUT_MS: u64 = 90_000;
 /// Početak fajla se ne pomera ovoliko dugo (nijedan bajt): torrent je praktično mrtav.
 pub const PRELOAD_STALL_MS: u64 = 120_000;
-pub const LINGER_MS: u64 = if cfg!(target_os = "android") { 45_000 } else { 90_000 };
-pub const SESSION_IDLE_MS: u64 = if cfg!(target_os = "android") { 60_000 } else { 180_000 };
+pub const LINGER_MS: u64 = if cfg!(all(target_os = "android", target_pointer_width = "32")) {
+    20_000
+} else if cfg!(target_os = "android") {
+    45_000
+} else {
+    90_000
+};
+pub const SESSION_IDLE_MS: u64 = if cfg!(all(target_os = "android", target_pointer_width = "32")) {
+    30_000
+} else if cfg!(target_os = "android") {
+    60_000
+} else {
+    180_000
+};
 
 fn window_max_bytes() -> u64 {
-    if crate::paths::is_android() {
+    if crate::prefs::is_low_ram_android() {
+        256 * 1024 * 1024
+    } else if crate::paths::is_android() {
         768 * 1024 * 1024
     } else {
         1536 * 1024 * 1024
+    }
+}
+
+fn peer_limit_for_device(android_cap: usize, desktop_cap: usize) -> usize {
+    if crate::prefs::is_low_ram_android() {
+        40
+    } else if crate::paths::is_android() {
+        android_cap
+    } else {
+        desktop_cap
     }
 }
 
@@ -180,7 +204,7 @@ pub fn session_opts(dht_file: Option<PathBuf>, port: u16) -> SessionOptions {
         persistence: None,
         fastresume: false,
         listen: Some(listen_opts(port)),
-        peer_limit: Some(if crate::paths::is_android() { 120 } else { 200 }),
+        peer_limit: Some(peer_limit_for_device(120, 200)),
         ..Default::default()
     }
 }
@@ -203,7 +227,7 @@ pub fn start_session(dir: &std::path::Path, dht_file: Option<PathBuf>, port: u16
                 listen: None,
                 connect: Some(librqbit::ConnectionOptions { proxy_url: Some(proxy_url), enable_tcp: true, peer_opts: None }),
                 peer_id: Some(librqbit_core::Id20::new(crate::privacy::random_peer_id())),
-                peer_limit: Some(if crate::paths::is_android() { 100 } else { 160 }),
+                peer_limit: Some(peer_limit_for_device(100, 160)),
                 disable_upload: true,
                 disable_local_service_discovery: true,
                 client_name_and_version: Some(String::new()),
@@ -226,7 +250,7 @@ pub fn start_session(dir: &std::path::Path, dht_file: Option<PathBuf>, port: u16
                 fastresume: false,
                 listen: None,
                 peer_id: Some(librqbit_core::Id20::new(crate::privacy::random_peer_id())),
-                peer_limit: Some(if crate::paths::is_android() { 100 } else { 180 }),
+                peer_limit: Some(peer_limit_for_device(100, 180)),
                 disable_upload: true,
                 disable_local_service_discovery: true,
                 ipv4_only: v4,

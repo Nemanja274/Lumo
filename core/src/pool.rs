@@ -12,7 +12,13 @@ pub struct Pool {
 impl Pool {
     pub fn new(threads: usize, name: &str) -> Pool {
         let (tx, rx) = unbounded::<Job>();
-        let stack = if cfg!(target_os = "android") { 384 * 1024 } else { 512 * 1024 };
+        let stack = if crate::prefs::is_low_ram_android() {
+            256 * 1024
+        } else if cfg!(target_os = "android") {
+            384 * 1024
+        } else {
+            512 * 1024
+        };
         for i in 0..threads.max(1) {
             let rx = rx.clone();
             let _ = std::thread::Builder::new()
@@ -45,13 +51,31 @@ impl Pool {
 /// Mrežni poslovi addona (redovi kataloga, izvori, titlovi).
 pub fn net() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
-    P.get_or_init(|| Pool::new(if cfg!(target_os = "android") { 6 } else { 12 }, "addon-net"))
+    P.get_or_init(|| {
+        let n = if crate::prefs::is_low_ram_android() {
+            4
+        } else if cfg!(target_os = "android") {
+            6
+        } else {
+            12
+        };
+        Pool::new(n, "addon-net")
+    })
 }
 
 /// Opšti pozadinski poslovi (keš, Stremio, slike...).
 pub fn bg() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
-    P.get_or_init(|| Pool::new(if cfg!(target_os = "android") { 3 } else { 6 }, "lumo-bg"))
+    P.get_or_init(|| {
+        let n = if crate::prefs::is_low_ram_android() {
+            2
+        } else if cfg!(target_os = "android") {
+            3
+        } else {
+            6
+        };
+        Pool::new(n, "lumo-bg")
+    })
 }
 
 /// Paralelno izvršava `f` nad stavkama i vraća rezultate istim redom.

@@ -52,6 +52,7 @@ struct GlVideo {
     have_frame: bool,
     rendered: bool,
     blit: bool,
+    es3: bool,
 }
 
 /// mpv za koji se pravi video izlaz (None = plejer ugašen).
@@ -90,9 +91,19 @@ pub fn release_mpv(m: Arc<Mpv>) {
 
 fn drain_closing() {
     let list: Vec<GlVideo> = CLOSING_GL.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    #[cfg(target_os = "android")]
+    let had = !list.is_empty();
     for mut v in list {
         unsafe { v.free() };
         v.mpv.shutdown();
+    }
+    #[cfg(target_os = "android")]
+    if had {
+        crate::android::purge_allocator();
+        let _ = std::thread::Builder::new().name("lumo-purge".into()).stack_size(128 * 1024).spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            crate::android::purge_allocator();
+        });
     }
 }
 
@@ -204,7 +215,14 @@ fn init(ui: &MainWindow, get_proc_address: &dyn Fn(&CStr) -> *const c_void) {
         emit(VideoEvent::SoftwareGl);
     }
     let v = gl.version();
-    let blit = if v.is_embedded { v.major >= 3 } else { v.major >= 3 };
+    // Na 32-bitnom Androidu (projektori / Mali GPU sa malo VRAM/RAM-a) mpv crta direktno u prozor:
+    // bez dodatne FBO teksture pune rezolucije (8–33 MB) i bez glBlitFramebuffer problema.
+    let es3 = v.major >= 3;
+    let blit = if cfg!(all(target_os = "android", target_pointer_width = "32")) {
+        false
+    } else {
+        es3
+    };
     let api_type = CString::new("opengl").unwrap();
     let f: ProcFn = get_proc_address;
     let mut init = mpv_opengl_init_params { get_proc_address: Some(get_proc), get_proc_address_ctx: &f as *const ProcFn as *mut c_void };
@@ -235,7 +253,7 @@ fn init(ui: &MainWindow, get_proc_address: &dyn Fn(&CStr) -> *const c_void) {
         let _ = m.set_str("vid", &v);
     }
     GL.with(|g| {
-        *g.borrow_mut() = Some(GlVideo { gl, rctx, mpv: m, tex: None, fbo: None, w: 0, h: 0, have_frame: false, rendered: false, blit })
+        *g.borrow_mut() = Some(GlVideo { gl, rctx, mpv: m, tex: None, fbo: None, w: 0, h: 0, have_frame: false, rendered: false, blit, es3 })
     });
     emit(VideoEvent::Ready);
 }
@@ -259,9 +277,22 @@ impl GlVideo {
         gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
         gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
         gl.bind_texture(glow::TEXTURE_2D, None);
-        let Ok(fbo) = gl.create_framebuffer() else { return false };
+        let Ok(fbo) = gl.create_framebuffer() else {
+            gl.delete_texture(tex);
+            self.blit = false;
+            return false;
+        };
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
         gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+        if status != glow::FRAMEBUFFER_COMPLETE {
+            log::warn!("video: FBO nije kompletan (0x{status:x}), prelazak na direktan prikaz");
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.delete_framebuffer(fbo);
+            gl.delete_texture(tex);
+            self.blit = false;
+            return false;
+        }
         self.tex = Some(tex);
         self.fbo = Some(fbo);
         self.w = w;
@@ -272,7 +303,8 @@ impl GlVideo {
 
     unsafe fn render_mpv(&mut self, fbo: i32, w: i32, h: i32, flip: bool) {
         let api = self.mpv.api();
-        let mut f = mpv_opengl_fbo { fbo, w, h, internal_format: 0 };
+        let internal_format = if fbo != 0 { glow::RGBA8 as c_int } else { 0 };
+        let mut f = mpv_opengl_fbo { fbo, w, h, internal_format };
         let mut flip_y: c_int = flip as c_int;
         let mut block: c_int = 0;
         let mut params = [
@@ -300,6 +332,13 @@ impl GlVideo {
         gl.disable(glow::CULL_FACE);
         gl.color_mask(true, true, true, true);
         gl.active_texture(glow::TEXTURE0);
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        if self.es3 {
+            gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, None);
+            gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, 0);
+            gl.pixel_store_i32(glow::UNPACK_SKIP_ROWS, 0);
+            gl.pixel_store_i32(glow::UNPACK_SKIP_PIXELS, 0);
+        }
         // Očisti eventualne zaostale GL greške domaćina da ne obore libplacebo shader check
         while gl.get_error() != glow::NO_ERROR {}
         // red poruka mpv-a (promena formata/veličine) se obrađuje sa ove niti
@@ -307,20 +346,26 @@ impl GlVideo {
         let flags = if new { (api.mpv_render_context_update)(self.rctx) } else { 0 };
         if self.blit {
             let resized = self.ensure_target(w, h);
-            if (flags & mpv::UPDATE_FRAME) != 0 || resized || !self.have_frame {
-                let id = self.fbo.map(|f| f.0.get() as i32).unwrap_or(0);
-                self.render_mpv(id, w, h, false);
+            if self.blit {
+                if (flags & mpv::UPDATE_FRAME) != 0 || resized || !self.have_frame {
+                    let id = self.fbo.map(|f| f.0.get() as i32).unwrap_or(0);
+                    self.render_mpv(id, w, h, false);
+                    self.have_frame = true;
+                }
+                let gl = &self.gl;
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, self.fbo);
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, target_fb);
+                gl.disable(glow::SCISSOR_TEST);
+                // mpv u teksturi: prvi red = vrh slike; prozor: prvi red = dno -> okretanje.
+                // NEAREST je bit-tačan za 1:1 kopiranje i izbegava GL_LINEAR greške na GLES 3 drajverima.
+                gl.blit_framebuffer(0, 0, w, h, 0, h, w, 0, glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            } else {
+                self.render_mpv(target, w, h, true);
                 self.have_frame = true;
             }
-            let gl = &self.gl;
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, self.fbo);
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, target_fb);
-            gl.disable(glow::SCISSOR_TEST);
-            // mpv u teksturi: prvi red = vrh slike; prozor: prvi red = dno -> okretanje
-            gl.blit_framebuffer(0, 0, w, h, 0, h, w, 0, glow::COLOR_BUFFER_BIT, glow::LINEAR);
         } else {
-            // OpenGL ES 2: mpv crta direktno u prozor (na svako iscrtavanje)
-            self.render_mpv(target, w, h, target == 0);
+            // Direktan prikaz u prozor (OpenGL ES 2 / 32-bit Android / FBO fallback)
+            self.render_mpv(target, w, h, true);
             self.have_frame = true;
         }
         // stanje za Slint (femtovg sam postavlja program, VAO, blend, teksture)
@@ -364,6 +409,7 @@ struct SavedGl {
     es3: bool,
     samplers_ok: bool,
     oes: bool,
+    tex_units: usize,
     draw_fb: i32,
     read_fb: i32,
     renderbuffer: i32,
@@ -375,21 +421,27 @@ struct SavedGl {
     blend_color: [f32; 4],
     color_mask: [bool; 4],
     depth_on: bool,
+    depth_mask: bool,
     stencil_on: bool,
     cull_on: bool,
+    front_face: i32,
     dither_on: bool,
     program: i32,
     vao: i32,
     array_buf: i32,
+    element_buf: i32,
     unpack_buf: i32,
     pack_buf: i32,
     active_tex: i32,
-    tex2d: [i32; 8],
-    tex_oes: [i32; 8],
-    samplers: [i32; 8],
+    tex2d: [i32; 16],
+    tex_oes: [i32; 16],
+    samplers: [i32; 16],
     unpack_align: i32,
     unpack_row: i32,
+    unpack_skip_rows: i32,
+    unpack_skip_pixels: i32,
     pack_align: i32,
+    pack_row: i32,
 }
 
 impl SavedGl {
@@ -402,6 +454,7 @@ impl SavedGl {
         let samplers_ok = if v.is_embedded { v.major >= 3 } else { v.major > 3 || (v.major == 3 && v.minor >= 3) };
         let oes = v.is_embedded && gl.supported_extensions().contains("GL_OES_EGL_image_external");
         let i = |p: u32| gl.get_parameter_i32(p);
+        let tex_units = i(glow::MAX_COMBINED_TEXTURE_IMAGE_UNITS).clamp(1, 16) as usize;
         let mut viewport = [0; 4];
         gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
         let mut scissor = [0; 4];
@@ -409,8 +462,8 @@ impl SavedGl {
         let mut blend_color = [0f32; 4];
         gl.get_parameter_f32_slice(glow::BLEND_COLOR, &mut blend_color);
         let active_tex = i(glow::ACTIVE_TEXTURE);
-        let (mut tex2d, mut tex_oes, mut samplers) = ([0; 8], [0; 8], [0; 8]);
-        for u in 0..8 {
+        let (mut tex2d, mut tex_oes, mut samplers) = ([0; 16], [0; 16], [0; 16]);
+        for u in 0..tex_units {
             gl.active_texture(glow::TEXTURE0 + u as u32);
             tex2d[u] = i(glow::TEXTURE_BINDING_2D);
             if oes {
@@ -425,6 +478,7 @@ impl SavedGl {
             es3,
             samplers_ok,
             oes,
+            tex_units,
             draw_fb: i(glow::DRAW_FRAMEBUFFER_BINDING),
             read_fb: if es3 { i(glow::READ_FRAMEBUFFER_BINDING) } else { 0 },
             renderbuffer: i(glow::RENDERBUFFER_BINDING),
@@ -443,12 +497,15 @@ impl SavedGl {
             blend_color,
             color_mask: gl.get_parameter_bool_array::<4>(glow::COLOR_WRITEMASK),
             depth_on: gl.is_enabled(glow::DEPTH_TEST),
+            depth_mask: gl.get_parameter_bool(glow::DEPTH_WRITEMASK),
             stencil_on: gl.is_enabled(glow::STENCIL_TEST),
             cull_on: gl.is_enabled(glow::CULL_FACE),
+            front_face: i(glow::FRONT_FACE),
             dither_on: gl.is_enabled(glow::DITHER),
             program: i(glow::CURRENT_PROGRAM),
             vao: if es3 { i(glow::VERTEX_ARRAY_BINDING) } else { 0 },
             array_buf: i(glow::ARRAY_BUFFER_BINDING),
+            element_buf: i(glow::ELEMENT_ARRAY_BUFFER_BINDING),
             unpack_buf: if es3 { i(glow::PIXEL_UNPACK_BUFFER_BINDING) } else { 0 },
             pack_buf: if es3 { i(glow::PIXEL_PACK_BUFFER_BINDING) } else { 0 },
             active_tex,
@@ -457,7 +514,10 @@ impl SavedGl {
             samplers,
             unpack_align: i(glow::UNPACK_ALIGNMENT),
             unpack_row: if es3 { i(glow::UNPACK_ROW_LENGTH) } else { 0 },
+            unpack_skip_rows: if es3 { i(glow::UNPACK_SKIP_ROWS) } else { 0 },
+            unpack_skip_pixels: if es3 { i(glow::UNPACK_SKIP_PIXELS) } else { 0 },
             pack_align: i(glow::PACK_ALIGNMENT),
+            pack_row: if es3 { i(glow::PACK_ROW_LENGTH) } else { 0 },
         }
     }
 
@@ -487,8 +547,12 @@ impl SavedGl {
         let m = self.color_mask;
         gl.color_mask(m[0], m[1], m[2], m[3]);
         set(glow::DEPTH_TEST, self.depth_on);
+        gl.depth_mask(self.depth_mask);
         set(glow::STENCIL_TEST, self.stencil_on);
         set(glow::CULL_FACE, self.cull_on);
+        if self.front_face != 0 {
+            gl.front_face(self.front_face as u32);
+        }
         set(glow::DITHER, self.dither_on);
         gl.use_program(nz(self.program).map(glow::NativeProgram));
         if self.es3 {
@@ -496,9 +560,13 @@ impl SavedGl {
             gl.bind_buffer(glow::PIXEL_UNPACK_BUFFER, nz(self.unpack_buf).map(glow::NativeBuffer));
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, nz(self.pack_buf).map(glow::NativeBuffer));
             gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, self.unpack_row);
+            gl.pixel_store_i32(glow::UNPACK_SKIP_ROWS, self.unpack_skip_rows);
+            gl.pixel_store_i32(glow::UNPACK_SKIP_PIXELS, self.unpack_skip_pixels);
+            gl.pixel_store_i32(glow::PACK_ROW_LENGTH, self.pack_row);
         }
         gl.bind_buffer(glow::ARRAY_BUFFER, nz(self.array_buf).map(glow::NativeBuffer));
-        for u in 0..8 {
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, nz(self.element_buf).map(glow::NativeBuffer));
+        for u in 0..self.tex_units {
             gl.active_texture(glow::TEXTURE0 + u as u32);
             gl.bind_texture(glow::TEXTURE_2D, nz(self.tex2d[u]).map(glow::NativeTexture));
             if self.oes {
@@ -511,6 +579,8 @@ impl SavedGl {
         gl.active_texture(self.active_tex as u32);
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, self.unpack_align);
         gl.pixel_store_i32(glow::PACK_ALIGNMENT, self.pack_align);
+        // Očisti eventualne GL greške iz mpv-a da ne poremete Skia/femtovg
+        while gl.get_error() != glow::NO_ERROR {}
     }
 }
 

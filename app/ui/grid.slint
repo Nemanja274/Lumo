@@ -2,6 +2,7 @@
 import { Theme } from "theme.slint";
 import { PosterCard } from "poster.slint";
 import { Poster } from "structs.slint";
+import { App } from "app.slint";
 
 export component PosterGrid inherits Rectangle {
     in property <[Poster]> items;
@@ -15,7 +16,7 @@ export component PosterGrid inherits Rectangle {
     property <length> cell-h: Theme.poster-h + Theme.dp(40);
     out property <int> columns: max(2, floor((root.width - Theme.gutter * 2 + Theme.dp(14)) / root.cell));
     property <length> grid-x: (root.width - root.columns * root.cell) / 2;
-    property <length> margin: root.cell-h * 2;
+    property <length> margin: App.android ? root.cell-h * 0.75 : root.cell-h * 2;
     property <int> hover-index: -1;
     function reveal(y: length, h: length) {
         if (y < -flick.content-y) {

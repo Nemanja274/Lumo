@@ -188,18 +188,21 @@ pub struct MetaPreview {
     pub poster: Option<String>,
     pub poster_shape: String,
     pub background: Option<String>,
+    pub genres: Vec<String>,
     pub progress: f64,
 }
 
 impl MetaPreview {
     pub fn parse(o: &Value, fallback_type: &str) -> Option<MetaPreview> {
         let i = jstr(o, "id")?;
+        let genres = strings(jarr(o, "genres").or_else(|| jarr(o, "genre")));
         Some(MetaPreview {
             type_: jstr(o, "type").unwrap_or_else(|| fallback_type.to_string()),
             name: jstr(o, "name").unwrap_or_else(|| i.clone()),
             poster: jstr(o, "poster"),
             poster_shape: jstr(o, "posterShape").unwrap_or_else(|| "poster".into()),
             background: jstr(o, "background"),
+            genres,
             progress: -1.0,
             id: i,
         })
@@ -367,6 +370,7 @@ impl Meta {
             poster: self.poster.clone(),
             poster_shape: "poster".into(),
             background: self.background.clone(),
+            genres: self.genres.clone(),
             progress: -1.0,
         }
     }

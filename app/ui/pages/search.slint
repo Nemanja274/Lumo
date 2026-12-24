@@ -56,6 +56,24 @@ export component SearchPage inherits FocusScope {
             root.take-focus();
         }
     }
+    capture-key-pressed(e) => {
+        if (SearchState.zone == 1) {
+            if (e.text == Key.DownArrow) {
+                SearchState.snapshot-input(field.text, field.preedit-text, field.cursor-byte);
+                return Keys.key(Page.search, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+            }
+            if (e.text == Key.UpArrow) {
+                return EventResult.accept;
+            }
+            if (e.text == Key.LeftArrow && field.cursor-byte == 0 && field.preedit-text == "") {
+                return Keys.key(Page.search, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+            }
+            if ((e.text == Key.Escape || e.text == Key.Back) && SearchState.show-suggestions && SearchState.suggestions.length > 0) {
+                return Keys.key(Page.search, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
+            }
+        }
+        return EventResult.reject;
+    }
     key-pressed(e) => {
         return Keys.key(Page.search, e.text, e.modifiers.shift, e.modifiers.control, e.repeat) ? EventResult.accept : EventResult.reject;
     }
@@ -150,7 +168,7 @@ export component SearchPage inherits FocusScope {
                 height: Theme.dp(App.phone ? 46 : 42);
                 border-radius: Theme.dp(8);
                 background: cur ? Theme.item-focused : (sta.has-hover ? #FFFFFF10 : transparent);
-                border-width: cur ? Theme.dp(1.5) : 0;
+                border-width: cur ? Theme.dp(2) : 0;
                 border-color: Theme.accent;
                 sta := TouchArea {
                     mouse-cursor: pointer;

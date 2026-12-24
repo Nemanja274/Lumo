@@ -199,7 +199,7 @@ fn pick_suggestion(a: &App, idx: usize) {
         s.show_suggestions = false;
         s.suggestion_index = -1;
         s.focus_first_result = true;
-        s.zone = 1;
+        s.zone = 2;
     }
     let ui = a.ui();
     let g = ui.global::<SearchState>();
@@ -222,6 +222,11 @@ pub fn bind(ui: &MainWindow) {
     g.set_rows(app().search.borrow().rows.model_rc());
     g.on_edited(|_| {
         let a = app();
+        // Ako je fokus već prebačen u listu predloga (npr. IME završio preedit pri gubitku fokusa),
+        // ne briši i ne resetuj predloge.
+        if a.search.borrow().zone == 3 {
+            return;
+        }
         schedule_live(&a);
     });
     g.on_preedit_changed(|pre, cur| {
@@ -232,6 +237,9 @@ pub fn bind(ui: &MainWindow) {
             let diff = s.preedit != ps || s.cursor_byte != cur;
             s.preedit = ps;
             s.cursor_byte = cur;
+            if s.zone == 3 {
+                return;
+            }
             diff
         };
         if changed {
@@ -437,7 +445,7 @@ fn search(a: &App, raw: &str) {
         for i in 0..n {
             s.rows.load(i, false);
         }
-        if s.zone == 2 {
+        if s.zone == 2 && !s.focus_first_result {
             s.zone = 1;
         }
     }
@@ -511,7 +519,10 @@ pub fn key(a: &App, k: KeyIn) -> bool {
             K::Right => a.search.borrow_mut().zone = 1,
             K::Down => {
                 let mut s = a.search.borrow_mut();
-                if s.rows.focus_first() {
+                if s.show_suggestions && !s.suggestions.is_empty() {
+                    s.zone = 3;
+                    s.suggestion_index = 0;
+                } else if s.rows.focus_first() {
                     s.zone = 2;
                 }
             }
@@ -523,13 +534,32 @@ pub fn key(a: &App, k: KeyIn) -> bool {
         },
         1 => match k.k {
             K::Down => {
-                let mut s = a.search.borrow_mut();
-                if s.show_suggestions && !s.suggestions.is_empty() {
-                    s.zone = 3;
-                    s.suggestion_index = 0;
-                } else if s.rows.focus_first() {
-                    s.zone = 2;
+                let sync_query = {
+                    let mut s = a.search.borrow_mut();
+                    let snap = s.snap_query.take();
+                    if s.show_suggestions && !s.suggestions.is_empty() {
+                        s.zone = 3;
+                        s.suggestion_index = 0;
+                        s.preedit.clear();
+                        snap
+                    } else if s.rows.focus_first() {
+                        s.zone = 2;
+                        None
+                    } else {
+                        None
+                    }
+                };
+                if let Some(q) = sync_query {
+                    if !q.is_empty() && a.ui().global::<SearchState>().get_query().as_str() != q {
+                        a.ui().global::<SearchState>().set_query(q.into());
+                    }
                 }
+            }
+            K::Left => {
+                let mut s = a.search.borrow_mut();
+                s.show_suggestions = false;
+                s.suggestion_index = -1;
+                s.zone = 0;
             }
             K::Back => {
                 if a.search.borrow().show_suggestions {
@@ -562,7 +592,7 @@ pub fn key(a: &App, k: KeyIn) -> bool {
                     s.zone = 2;
                 }
             }
-            K::Ok => {
+            K::Ok | K::Space => {
                 let idx = a.search.borrow().suggestion_index;
                 if idx >= 0 {
                     pick_suggestion(a, idx as usize);

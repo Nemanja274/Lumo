@@ -304,12 +304,34 @@ impl Prefs {
     }
 }
 
+/// True na 32-bitnom Androidu ili Android uređajima sa <= 1,5 GB RAM-a (projektori, TV stick-ovi).
+pub fn is_low_ram_android() -> bool {
+    if !cfg!(target_os = "android") {
+        return false;
+    }
+    if cfg!(target_pointer_width = "32") {
+        return true;
+    }
+    let total = total_ram_bytes();
+    total > 0 && total < (3 << 29)
+}
+
 /// Automatski bafer prema količini RAM-a (Android štedi memoriju za sistem i MediaCodec; ručni izbor u podešavanjima se ne menja).
 pub fn auto_buffer_mb() -> i64 {
     let total = total_ram_bytes();
     if cfg!(target_os = "android") {
         if total == 0 {
-            return 64;
+            return if cfg!(target_pointer_width = "32") { 16 } else { 64 };
+        }
+        if cfg!(target_pointer_width = "32") {
+            // 32-bit projektori / TV box-ovi (1–2 GB RAM): manji bafer čuva RAM za MediaCodec i GLES
+            return if total >= 5 << 29 {
+                32
+            } else if total >= 3 << 29 {
+                20
+            } else {
+                12
+            };
         }
         // MemTotal na 2 GB uređajima je ~1.8 GiB (< 2.5 GiB), na 4 GB ~3.7 GiB (< 5.5 GiB)
         return if total >= 11 << 29 {
@@ -335,45 +357,48 @@ pub fn auto_buffer_mb() -> i64 {
 }
 
 pub fn total_ram_bytes() -> u64 {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        if let Ok(t) = std::fs::read_to_string("/proc/meminfo") {
-            for l in t.lines() {
-                if let Some(v) = l.strip_prefix("MemTotal:") {
-                    let kb: u64 = v.trim().trim_end_matches("kB").trim().parse().unwrap_or(0);
-                    return kb * 1024;
+    static RAM: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RAM.get_or_init(|| {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            if let Ok(t) = std::fs::read_to_string("/proc/meminfo") {
+                for l in t.lines() {
+                    if let Some(v) = l.strip_prefix("MemTotal:") {
+                        let kb: u64 = v.trim().trim_end_matches("kB").trim().parse().unwrap_or(0);
+                        return kb * 1024;
+                    }
                 }
             }
+            0
         }
-        0
-    }
-    #[cfg(windows)]
-    {
-        #[repr(C)]
-        struct MemoryStatusEx {
-            len: u32,
-            load: u32,
-            total_phys: u64,
-            avail_phys: u64,
-            total_page: u64,
-            avail_page: u64,
-            total_virt: u64,
-            avail_virt: u64,
-            avail_ext: u64,
+        #[cfg(windows)]
+        {
+            #[repr(C)]
+            struct MemoryStatusEx {
+                len: u32,
+                load: u32,
+                total_phys: u64,
+                avail_phys: u64,
+                total_page: u64,
+                avail_page: u64,
+                total_virt: u64,
+                avail_virt: u64,
+                avail_ext: u64,
+            }
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GlobalMemoryStatusEx(p: *mut MemoryStatusEx) -> i32;
+            }
+            let mut st: MemoryStatusEx = unsafe { std::mem::zeroed() };
+            st.len = std::mem::size_of::<MemoryStatusEx>() as u32;
+            if unsafe { GlobalMemoryStatusEx(&mut st) } != 0 {
+                return st.total_phys;
+            }
+            0
         }
-        #[link(name = "kernel32")]
-        extern "system" {
-            fn GlobalMemoryStatusEx(p: *mut MemoryStatusEx) -> i32;
+        #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+        {
+            0
         }
-        let mut st: MemoryStatusEx = unsafe { std::mem::zeroed() };
-        st.len = std::mem::size_of::<MemoryStatusEx>() as u32;
-        if unsafe { GlobalMemoryStatusEx(&mut st) } != 0 {
-            return st.total_phys;
-        }
-        0
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
-    {
-        0
-    }
+    })
 }

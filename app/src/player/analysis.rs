@@ -17,10 +17,10 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub const LOOKAHEAD_MS: i64 = 150_000;
+pub const LOOKAHEAD_MS: i64 = if cfg!(all(target_os = "android", target_pointer_width = "32")) { 60_000 } else { 150_000 };
 pub const BEHIND_RESTART_MS: i64 = 12_000;
 const RETRY_MS: u64 = 4_000;
-const PARK_AFTER_S: f64 = 20.0;
+const PARK_AFTER_S: f64 = if cfg!(target_os = "android") { 5.0 } else { 20.0 };
 const HOLD_POLL_MS: u64 = 250;
 pub const RATE: i64 = 16_000;
 
@@ -330,7 +330,13 @@ impl AudioAnalyzer {
         }
         let s2 = sh.clone();
         let w = Worker { url, headers, user_agent, play: play_pos_ms, tap, wanted, hold, sh: s2 };
-        let stack = if cfg!(target_os = "android") { 512 * 1024 } else { 1 << 20 };
+        let stack = if lumo_core::prefs::is_low_ram_android() {
+            256 * 1024
+        } else if cfg!(target_os = "android") {
+            512 * 1024
+        } else {
+            1 << 20
+        };
         let r = std::thread::Builder::new().name("lumo-audio-analysis".into()).stack_size(stack).spawn(move || {
             lower_priority();
             w.run(start_ms.max(0));
@@ -516,9 +522,10 @@ impl Worker {
             ("audio-display", "no".into()),
             ("audio-normalize-downmix", "no".into()),
             ("cache", "no".into()),
-            ("demuxer-max-bytes", if cfg!(target_os = "android") { "2MiB" } else { "4MiB" }.into()),
+            ("demuxer-max-bytes", if cfg!(target_os = "android") { "1MiB" } else { "4MiB" }.into()),
             ("demuxer-max-back-bytes", "0".into()),
-            ("demuxer-readahead-secs", "2".into()),
+            ("demuxer-readahead-secs", if cfg!(target_os = "android") { "1" } else { "2" }.into()),
+            ("ad-lavc-threads", "1".into()),
             ("network-timeout", "30".into()),
             ("hr-seek", "yes".into()),
             ("rebase-start-time", "yes".into()),
@@ -559,7 +566,7 @@ impl Worker {
         let done = Arc::new(AtomicBool::new(false));
         let d2 = done.clone();
         let drain = std::thread::spawn(move || {
-            let mut b = vec![0u8; 64 * 1024];
+            let mut b = vec![0u8; 16 * 1024];
             while !d2.load(Ordering::SeqCst) {
                 let _ = fifo.read(&mut b, 50);
             }
@@ -577,8 +584,9 @@ impl Worker {
         self.sh.position_ms.store(start_ms, Ordering::SeqCst);
         let mut channels: usize = 0;
         let mut configured: (i64, usize) = (0, 0);
-        let mut buf = vec![0u8; 64 * 1024];
+        let mut buf = vec![0u8; if cfg!(target_os = "android") { 32 * 1024 } else { 64 * 1024 }];
         let mut carry: Vec<u8> = vec![];
+        let mut samples: Vec<i16> = vec![];
         let mut samples_done: i64 = 0; // po kanalu, od start_ms
         let mut base_ms = start_ms;
         let mut last_check = Instant::now();
@@ -673,7 +681,8 @@ impl Worker {
             if usable == 0 {
                 continue;
             }
-            let samples: Vec<i16> = carry[..usable].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            samples.clear();
+            samples.extend(carry[..usable].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
             carry.drain(..usable);
             let t_us = base_ms * 1000 + samples_done * 1_000_000 / RATE;
             self.tap.pcm(&samples, t_us);

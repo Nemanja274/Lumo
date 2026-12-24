@@ -313,10 +313,31 @@ impl Drop for AppGuard {
     }
 }
 
+/// Traži od Android Bionic alokatora (Scudo/jemalloc) da odmah vrati slobodne memorijske stranice kernelu.
+pub fn purge_allocator() {
+    const M_PURGE: libc::c_int = -101;
+    unsafe {
+        extern "C" {
+            fn mallopt(param: libc::c_int, value: libc::c_int) -> libc::c_int;
+        }
+        let _ = mallopt(M_PURGE, 0);
+    }
+}
+
 /// Ulaz iz `android_main` (lib.rs).
 pub fn main(app: AndroidApp) {
     *ANDROID_APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(app.clone());
     let _app_guard = AppGuard;
+    if lumo_core::prefs::is_low_ram_android() {
+        // Scudo/jemalloc na Androidu sa malo RAM-a: brže vraćanje oslobođenih stranica (1 s umesto podrazumevanog zadržavanja).
+        const M_DECAY_TIME: libc::c_int = -100;
+        unsafe {
+            extern "C" {
+                fn mallopt(param: libc::c_int, value: libc::c_int) -> libc::c_int;
+            }
+            let _ = mallopt(M_DECAY_TIME, 1);
+        }
+    }
     // nit interfejsa ostaje vezana za JVM (pozivi aktivnosti bez stalnog kačenja/otkačivanja)
     if let Some(vm) = vm() {
         let _ = vm.attach_current_thread_permanently();

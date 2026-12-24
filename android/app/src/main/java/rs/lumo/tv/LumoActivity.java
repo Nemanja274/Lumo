@@ -214,10 +214,17 @@ public class LumoActivity extends NativeActivity {
         return c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
     }
 
+    private static boolean isPhone(Context c) {
+        if (isTv(c)) return false;
+        if (!c.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) return false;
+        int sw = c.getResources().getConfiguration().smallestScreenWidthDp;
+        return sw > 0 && sw < 600;
+    }
+
     /** Plejer otvoren: telefon položeno, bez sistemskih traka. Zatvoren: kao pre. */
     public static void playerMode(final Activity a, final boolean on) {
         a.runOnUiThread(() -> {
-            if (!isTv(a)) {
+            if (isPhone(a)) {
                 a.setRequestedOrientation(on
                     ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);

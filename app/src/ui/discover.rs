@@ -5,12 +5,17 @@ use crate::app::{app, spawn, App, KeyIn, K};
 use crate::ui::dialogs::{self, Action};
 use crate::ui::{catalog_name, menus, poster_of, type_label, type_order, PItem};
 use crate::{DiscoverState, MainWindow, Page, Poster};
-use lumo_core::genres::genre_label;
+use lumo_core::genres::{genre_label, matches_all, pick_primary, MAX_MULTI_GENRES};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static REQ: AtomicU64 = AtomicU64::new(1);
+/// Koliko poklapanja prikupljamo po koraku učitavanja kad su spojena 2–3 žanra.
+const MULTI_MIN_BATCH: usize = 24;
+/// Najviše stranica kataloga koje proveravamo u jednom koraku (čuva brzinu i mrežu).
+const MULTI_MAX_PAGES: usize = 6;
 
 #[derive(Clone)]
 struct Cat {
@@ -34,7 +39,8 @@ pub struct Discover {
     types: Vec<TypeDef>,
     type_idx: usize,
     cat_idx: usize,
-    genre: String,
+    /// Izabrani žanrovi (do MAX_MULTI_GENRES = 3 za žanrove, do 1 za godine).
+    genres: Vec<String>,
     loading: bool,
     has_more: bool,
     skip: usize,
@@ -45,6 +51,7 @@ pub struct Discover {
     types_model: Rc<VecModel<SharedString>>,
     cats_model: Rc<VecModel<SharedString>>,
     genres_model: Rc<VecModel<SharedString>>,
+    genres_sel_model: Rc<VecModel<bool>>,
     /// 0 nazad, 1 tipovi, 2 katalozi, 3 žanrovi, 4 mreža
     zone: i32,
     chip_focus: i32,
@@ -58,7 +65,7 @@ impl Default for Discover {
             types: vec![],
             type_idx: 0,
             cat_idx: 0,
-            genre: String::new(),
+            genres: vec![],
             loading: false,
             has_more: true,
             skip: 0,
@@ -69,6 +76,7 @@ impl Default for Discover {
             types_model: Rc::new(VecModel::default()),
             cats_model: Rc::new(VecModel::default()),
             genres_model: Rc::new(VecModel::default()),
+            genres_sel_model: Rc::new(VecModel::default()),
             zone: 1,
             chip_focus: 0,
             current: 0,
@@ -81,6 +89,9 @@ impl Discover {
     fn cur_cat(&self) -> Option<&Cat> {
         let t = self.types.get(self.type_idx.min(self.types.len().saturating_sub(1)))?;
         t.catalogs.get(self.cat_idx.min(t.catalogs.len().saturating_sub(1)))
+    }
+    fn multi_genre_enabled(&self) -> bool {
+        self.cur_cat().is_some_and(|c| !c.years && !c.genres.is_empty())
     }
     /// Izbor žanra za ovaj katalog, sa "Svi" kad žanr nije obavezan.
     fn genre_options(&self) -> Vec<(String, String)> {
@@ -104,27 +115,64 @@ impl Discover {
         out
     }
     fn genre_idx(&self) -> i32 {
-        self.genre_options().iter().position(|(v, _)| *v == self.genre).map(|p| p as i32).unwrap_or(-1)
+        let opts = self.genre_options();
+        if self.genres.is_empty() {
+            opts.iter().position(|(v, _)| v.is_empty()).map(|p| p as i32).unwrap_or(-1)
+        } else {
+            let first = &self.genres[0];
+            opts.iter().position(|(v, _)| v == first).map(|p| p as i32).unwrap_or(0)
+        }
     }
-    /// Žanr koji važi za trenutni katalog (obavezan žanr: prvi izbor, npr. najnovija godina).
-    fn default_genre(&self, wanted: &str) -> String {
-        let Some(c) = self.cur_cat() else { return String::new() };
-        if c.genres.is_empty() {
+    fn genre_summary(&self) -> String {
+        if !self.multi_genre_enabled() || self.genres.is_empty() {
             return String::new();
         }
-        if c.genres.iter().any(|(v, _)| v == wanted) {
-            return wanted.to_string();
+        let joined = self.genres.iter().map(|g| genre_label(g)).collect::<Vec<_>>().join(" + ");
+        format!("{joined}  ·  {}/{MAX_MULTI_GENRES}", self.genres.len())
+    }
+    /// Zadržava žanrove iz prethodnog izbora koji postoje u trenutnom katalogu (do 3 za žanrove, 1 za godine).
+    fn default_genres(&self, wanted: &[String]) -> Vec<String> {
+        let Some(c) = self.cur_cat() else { return vec![] };
+        if c.genres.is_empty() {
+            return vec![];
         }
-        if c.genre_required {
-            c.genres[0].0.clone()
-        } else {
-            String::new()
+        let limit = if c.years { 1 } else { MAX_MULTI_GENRES };
+        let mut kept: Vec<String> = wanted
+            .iter()
+            .filter(|w| c.genres.iter().any(|(v, _)| v == *w))
+            .take(limit)
+            .cloned()
+            .collect();
+        if kept.is_empty() && c.genre_required {
+            kept.push(c.genres[0].0.clone());
         }
+        kept
+    }
+    fn sync_genre_chips(&self) {
+        let multi = self.multi_genre_enabled();
+        let opts = self.genre_options();
+        let mut labels = Vec::with_capacity(opts.len());
+        let mut selected = Vec::with_capacity(opts.len());
+        for (v, l) in opts {
+            let is_sel = if v.is_empty() {
+                self.genres.is_empty()
+            } else {
+                self.genres.iter().any(|g| g == &v)
+            };
+            if multi && is_sel && !v.is_empty() {
+                labels.push(SharedString::from(format!("✓ {l}")));
+            } else {
+                labels.push(SharedString::from(l));
+            }
+            selected.push(is_sel);
+        }
+        self.genres_model.set_vec(labels);
+        self.genres_sel_model.set_vec(selected);
     }
     fn sync_models(&self) {
         let t = self.types.get(self.type_idx);
         self.cats_model.set_vec(t.map(|t| t.catalogs.iter().map(|c| SharedString::from(c.name.as_str())).collect::<Vec<_>>()).unwrap_or_default());
-        self.genres_model.set_vec(self.genre_options().into_iter().map(|(_, l)| SharedString::from(l)).collect::<Vec<_>>());
+        self.sync_genre_chips();
     }
 }
 
@@ -180,6 +228,7 @@ fn push(a: &App) {
     g.set_type_selected(d.type_idx as i32);
     g.set_catalog_selected(d.cat_idx as i32);
     g.set_genre_selected(d.genre_idx());
+    g.set_genre_summary(d.genre_summary().into());
     g.set_loading(d.loading);
     g.set_message(d.message.as_str().into());
     g.set_zone(d.zone);
@@ -197,6 +246,7 @@ pub fn bind(ui: &MainWindow) {
         g.set_types(ModelRc::from(d.types_model.clone()));
         g.set_catalogs(ModelRc::from(d.cats_model.clone()));
         g.set_genres(ModelRc::from(d.genres_model.clone()));
+        g.set_genres_selected(ModelRc::from(d.genres_sel_model.clone()));
     }
     g.on_back(|| app().back());
     g.on_pick_type(|i| select_type(&app(), i.max(0) as usize));
@@ -245,8 +295,8 @@ pub fn open(a: &App) {
         d.types = types;
         d.type_idx = 0;
         d.cat_idx = 0;
-        let g = d.default_genre("");
-        d.genre = g;
+        let g = d.default_genres(&[]);
+        d.genres = g;
         d.zone = if d.types.is_empty() { 0 } else { 1 };
         d.chip_focus = 0;
         d.current = 0;
@@ -265,10 +315,12 @@ pub fn closed(a: &App) {
     d.loading = false;
     d.items.clear();
     d.types.clear();
+    d.genres.clear();
     d.model.set_vec(vec![]);
     d.types_model.set_vec(vec![]);
     d.cats_model.set_vec(vec![]);
     d.genres_model.set_vec(vec![]);
+    d.genres_sel_model.set_vec(vec![]);
     d.message.clear();
 }
 
@@ -280,8 +332,8 @@ fn select_type(a: &App, i: usize) {
         }
         d.type_idx = i;
         d.cat_idx = 0;
-        let cur = d.genre.clone();
-        d.genre = d.default_genre(&cur);
+        let cur = d.genres.clone();
+        d.genres = d.default_genres(&cur);
         d.sync_models();
     }
     reload(a);
@@ -294,21 +346,62 @@ fn select_catalog(a: &App, i: usize) {
             return;
         }
         d.cat_idx = i;
-        let cur = d.genre.clone();
-        d.genre = d.default_genre(&cur);
+        let cur = d.genres.clone();
+        d.genres = d.default_genres(&cur);
         d.sync_models();
     }
     reload(a);
 }
 
 fn select_genre(a: &App, v: &str) {
-    {
+    let mut hit_limit = false;
+    let changed = {
         let mut d = a.discover.borrow_mut();
-        if v == d.genre {
-            return;
+        let Some(c) = d.cur_cat().cloned() else { return };
+        if c.years {
+            // Godine (npr. 2026 / 2025): uvek pojedinačan izbor
+            let next = if v.is_empty() { vec![] } else { vec![v.to_string()] };
+            if next == d.genres {
+                false
+            } else {
+                d.genres = next;
+                true
+            }
+        } else if v.is_empty() {
+            // "Svi žanrovi": čisti sve izabrane žanrove
+            if d.genres.is_empty() {
+                false
+            } else {
+                d.genres.clear();
+                true
+            }
+        } else if let Some(pos) = d.genres.iter().position(|g| g == v) {
+            // Već izabran -> isključi (osim kad je žanr obavezan i ostao je jedini)
+            if c.genre_required && d.genres.len() == 1 {
+                false
+            } else {
+                d.genres.remove(pos);
+                true
+            }
+        } else if d.genres.len() < MAX_MULTI_GENRES {
+            d.genres.push(v.to_string());
+            true
+        } else {
+            hit_limit = true;
+            false
         }
-        d.genre = v.to_string();
+    };
+    if hit_limit {
+        a.toast(lumo_core::i18n::tr(
+            "You can combine up to 3 genres — deselect one first.",
+            "Možeš da kombinuješ najviše 3 žanra — isključi jedan pa izaberi novi.",
+        ));
+        return;
     }
+    if !changed {
+        return;
+    }
+    a.discover.borrow().sync_genre_chips();
     reload(a);
 }
 
@@ -337,8 +430,129 @@ fn reload(a: &App) {
     push(a);
 }
 
+struct LoadPage {
+    items: Vec<PItem>,
+    raw_advance: usize,
+    exhausted: bool,
+}
+
+fn fetch_discover_page(
+    ad: &lumo_core::addon::Addon,
+    cat: &lumo_core::addon::CatalogDef,
+    selected_genres: &[String],
+    paged: bool,
+    start_skip: usize,
+) -> Result<LoadPage, ()> {
+    // 0 ili 1 žanr: klasičan jedan zahtev katalogu
+    if selected_genres.len() <= 1 {
+        let mut ex: Vec<(String, String)> = vec![];
+        if let Some(g) = selected_genres.first() {
+            ex.push(("genre".into(), g.clone()));
+        }
+        if start_skip > 0 {
+            ex.push(("skip".into(), start_skip.to_string()));
+        }
+        let raw = lumo_core::addon::api::catalog(ad, cat, &ex).map_err(|_| ())?;
+        let n = raw.len();
+        let items = raw.iter().map(PItem::from_preview).collect();
+        return Ok(LoadPage { items, raw_advance: n, exhausted: n == 0 || !paged });
+    }
+
+    // 2 ili 3 žanra: povlači primarni (najuži) žanr i filtrira po `genres` polju svake stavke;
+    // ako neki addon ne šalje `genres` u listi kataloga, radi presek paralelnih poziva po žanrovima.
+    let primary = pick_primary(selected_genres).unwrap_or(&selected_genres[0]).to_string();
+    let mut cur_skip = start_skip;
+    let mut total_advance = 0usize;
+    let mut out: Vec<PItem> = vec![];
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut exhausted = false;
+
+    for page_idx in 0..MULTI_MAX_PAGES {
+        let mut ex = vec![("genre".into(), primary.clone())];
+        if cur_skip > 0 {
+            ex.push(("skip".into(), cur_skip.to_string()));
+        }
+        let raw = match lumo_core::addon::api::catalog(ad, cat, &ex) {
+            Ok(v) => v,
+            Err(_) => {
+                if page_idx == 0 {
+                    return Err(());
+                }
+                exhausted = true;
+                break;
+            }
+        };
+        let n = raw.len();
+        if n == 0 {
+            exhausted = true;
+            break;
+        }
+        cur_skip += n;
+        total_advance += n;
+
+        let has_genre_meta = raw.iter().any(|m| !m.genres.is_empty());
+        if !has_genre_meta && start_skip == 0 && page_idx == 0 {
+            // Retki addon bez `genres` polja na stavkama: uradi presek (intersection) prvih stranica ostalih žanrova
+            let mut primary_all = raw;
+            if paged {
+                let mut ex2 = vec![("genre".into(), primary.clone()), ("skip".into(), n.to_string())];
+                if let Ok(more) = lumo_core::addon::api::catalog(ad, cat, &ex2) {
+                    primary_all.extend(more);
+                }
+                let _ = &mut ex2;
+            }
+            let mut allowed_ids: Option<HashSet<String>> = None;
+            for other in selected_genres.iter().filter(|g| g.as_str() != primary.as_str()) {
+                let mut ids = HashSet::new();
+                let mut oskip = 0usize;
+                let pages = if paged { 3 } else { 1 };
+                for _ in 0..pages {
+                    let mut oex = vec![("genre".into(), other.clone())];
+                    if oskip > 0 {
+                        oex.push(("skip".into(), oskip.to_string()));
+                    }
+                    match lumo_core::addon::api::catalog(ad, cat, &oex) {
+                        Ok(list) if !list.is_empty() => {
+                            oskip += list.len();
+                            for m in list {
+                                ids.insert(m.id);
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                allowed_ids = Some(match allowed_ids {
+                    None => ids,
+                    Some(prev) => prev.intersection(&ids).cloned().collect(),
+                });
+            }
+            if let Some(allowed) = allowed_ids {
+                for m in primary_all {
+                    if allowed.contains(&m.id) && seen.insert(m.id.clone()) {
+                        out.push(PItem::from_preview(&m));
+                    }
+                }
+            }
+            return Ok(LoadPage { items: out, raw_advance: total_advance, exhausted: true });
+        }
+
+        for m in &raw {
+            if matches_all(&m.genres, selected_genres) && seen.insert(m.id.clone()) {
+                out.push(PItem::from_preview(m));
+            }
+        }
+        if !paged || out.len() >= MULTI_MIN_BATCH {
+            if !paged {
+                exhausted = true;
+            }
+            break;
+        }
+    }
+    Ok(LoadPage { items: out, raw_advance: total_advance, exhausted })
+}
+
 fn load(a: &App, more: bool) {
-    let (c, extra, skip, my) = {
+    let (c, selected_genres, skip, my) = {
         let mut d = a.discover.borrow_mut();
         let Some(c) = d.cur_cat().cloned() else { return };
         if d.loading {
@@ -348,11 +562,7 @@ fn load(a: &App, more: bool) {
             return;
         }
         d.loading = true;
-        let mut extra: Vec<(String, String)> = vec![];
-        if !d.genre.is_empty() {
-            extra.push(("genre".into(), d.genre.clone()));
-        }
-        (c, extra, if more { d.skip } else { 0 }, d.req)
+        (c, d.genres.clone(), if more { d.skip } else { 0 }, d.req)
     };
     let core = a.core.clone();
     spawn(
@@ -360,11 +570,7 @@ fn load(a: &App, more: bool) {
         move || {
             let Some(ad) = core.addon_by_url(&c.addon) else { return Err(()) };
             let Some(cat) = ad.manifest.catalogs.get(c.catalog) else { return Err(()) };
-            let mut ex = extra;
-            if skip > 0 {
-                ex.push(("skip".into(), skip.to_string()));
-            }
-            lumo_core::addon::api::catalog(&ad, cat, &ex).map(|v| v.iter().map(PItem::from_preview).collect::<Vec<_>>()).map_err(|_| ())
+            fetch_discover_page(&ad, cat, &selected_genres, c.paged, skip)
         },
         move |res| {
             let a = app();
@@ -385,17 +591,30 @@ fn load(a: &App, more: bool) {
                             .into();
                         }
                     }
-                    Ok(arr) => {
-                        d.skip += arr.len();
-                        if arr.is_empty() {
+                    Ok(page) => {
+                        d.skip += page.raw_advance;
+                        if page.exhausted {
                             d.has_more = false;
+                        }
+                        if page.items.is_empty() {
+                            if page.exhausted || d.genres.len() <= 1 {
+                                d.has_more = false;
+                            }
                             if d.items.is_empty() {
-                                d.message = lumo_core::i18n::tr("No titles found for this selection.", "Nema naslova za ovaj izbor.").into();
+                                d.message = if d.genres.len() > 1 {
+                                    lumo_core::i18n::tr(
+                                        "No titles match this genre combination.\nTry fewer or different genres.",
+                                        "Nema naslova koji odgovaraju ovoj kombinaciji žanrova.\nProbaj manje ili druge žanrove.",
+                                    )
+                                } else {
+                                    lumo_core::i18n::tr("No titles found for this selection.", "Nema naslova za ovaj izbor.")
+                                }
+                                .into();
                             }
                         } else {
-                            let mut seen: std::collections::HashSet<String> = d.items.iter().map(|x| x.id.clone()).collect();
+                            let mut seen: HashSet<String> = d.items.iter().map(|x| x.id.clone()).collect();
                             let mut fresh = 0;
-                            for mut m in arr {
+                            for mut m in page.items {
                                 if !seen.insert(m.id.clone()) {
                                     continue;
                                 }
@@ -404,7 +623,7 @@ fn load(a: &App, more: bool) {
                                 d.items.push(m);
                                 fresh += 1;
                             }
-                            if fresh == 0 {
+                            if fresh == 0 && d.genres.len() <= 1 {
                                 d.has_more = false;
                             }
                         }

@@ -74,13 +74,17 @@ pub fn images() -> Rc<RefCell<Images>> {
 }
 
 fn default_cap() -> usize {
-    if cfg!(target_os = "android") {
+    if lumo_core::prefs::is_low_ram_android() {
+        // <= 1.5 GB RAM / 32-bit projektori i TV stick-ovi: 18 MB drži sve vidljive i susedne
+        // postere na 1080p ekranu bez izbacivanja/treperenja, a pri otvaranju plejera se prazni na 0 MB.
+        18 << 20
+    } else if cfg!(target_os = "android") {
         let ram = lumo_core::prefs::total_ram_bytes();
-        // <= 2 GB RAM uređaji (TV boksovi, projektori): 16 MB; ostali Android uređaji: 24 MB
+        // <= 2 GB RAM uređaji: 20 MB; ostali Android uređaji: 28 MB
         if ram > 0 && ram < (5 << 29) {
-            16 << 20
+            20 << 20
         } else {
-            24 << 20
+            28 << 20
         }
     } else {
         112 << 20
@@ -92,7 +96,11 @@ pub fn set_low_memory(low: bool) {
     let im = images();
     let mut g = im.borrow_mut();
     g.cap = if low {
-        if cfg!(target_os = "android") { 12 << 20 } else { 20 << 20 }
+        if cfg!(target_os = "android") {
+            14 << 20
+        } else {
+            20 << 20
+        }
     } else {
         default_cap()
     };
@@ -137,10 +145,10 @@ pub fn set_suspended(ui: Option<&crate::MainWindow>, on: bool) {
 /// (pozadina od 4K iza zatamnjenja zauzme ~3.5 MB umesto 33 MB, a posteri ostaju u punoj oštrini).
 fn normalize_dims(w: u32, h: u32) -> (u32, u32) {
     if cfg!(target_os = "android") {
-        const MAX_DIM: u32 = 1280;
+        let max_dim: u32 = if lumo_core::prefs::is_low_ram_android() { 768 } else { 1280 };
         let m = w.max(h);
-        if m > MAX_DIM {
-            let s = MAX_DIM as f64 / m as f64;
+        if m > max_dim {
+            let s = max_dim as f64 / m as f64;
             let nw = ((w as f64 * s).round() as u32).max(1);
             let nh = ((h as f64 * s).round() as u32).max(1);
             return (nw, nh);
@@ -150,7 +158,13 @@ fn normalize_dims(w: u32, h: u32) -> (u32, u32) {
 }
 
 fn start_workers() {
-    let (n, stack) = if cfg!(target_os = "android") { (2, 512 * 1024) } else { (6, 1 << 20) };
+    let (n, stack) = if lumo_core::prefs::is_low_ram_android() {
+        (2, 256 * 1024)
+    } else if cfg!(target_os = "android") {
+        (2, 512 * 1024)
+    } else {
+        (6, 1 << 20)
+    };
     for i in 0..n {
         let _ = std::thread::Builder::new().name(format!("lumo-img-{i}")).stack_size(stack).spawn(worker);
     }

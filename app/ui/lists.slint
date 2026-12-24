@@ -8,6 +8,8 @@ import { StreamItem, Episode } from "structs.slint";
 export component ChipBar inherits Rectangle {
     in property <[string]> chips;
     in property <int> selected: -1;
+    // opcioni višekratni izbor (npr. do 3 žanra u Discover-u)
+    in property <[bool]> selected-list;
     // fokusiran čip (-1 = niz nema fokus)
     in property <int> focus-index: -1;
     callback picked(int);
@@ -30,7 +32,7 @@ export component ChipBar inherits Rectangle {
             for c[i] in root.chips: Chip {
                 y: (root.height - self.height) / 2;
                 text: c;
-                selected: i == root.selected;
+                selected: root.selected-list.length > 0 ? (i < root.selected-list.length && root.selected-list[i]) : (i == root.selected);
                 focused: i == root.focus-index;
                 clicked => { root.picked(i); }
                 property <bool> is-target: i == root.target;

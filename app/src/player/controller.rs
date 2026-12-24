@@ -275,13 +275,16 @@ pub struct Player {
     pub timers: Timers,
 }
 
-/// Vrednost podešavanja -> mpv hwdec. Android (render API): MediaCodec bez kopiranja ako mpv
-/// ume (AImageReader), inače sa kopiranjem; "auto-safe" tamo ne bira uvek MediaCodec.
+/// Vrednost podešavanja -> mpv hwdec.
+/// Na 32-bitnom Androidu (projektori / stariji TV box-ovi sa Mali/Allwinner GPU-om) MediaCodec
+/// zero-copy (AImageReader + EGLImage) često izaziva treperenje crnih frejmova i rušenje drajvera,
+/// pa podrazumevano koristi `mediacodec-copy` (i dalje puno hardversko dekodiranje, bez EGLImage).
 pub fn hwdec_for(pref: &str) -> String {
     if cfg!(target_os = "android") {
         return match pref {
             "no" => "no",
             "auto-copy-safe" => "mediacodec-copy",
+            _ if cfg!(target_pointer_width = "32") => "mediacodec-copy",
             _ => "mediacodec,mediacodec-copy",
         }
         .into();
@@ -462,7 +465,13 @@ impl Player {
     }
 
     const fn normal_back_bytes_mib() -> u64 {
-        if cfg!(target_os = "android") { 16 } else { 64 }
+        if cfg!(all(target_os = "android", target_pointer_width = "32")) {
+            4
+        } else if cfg!(target_os = "android") {
+            16
+        } else {
+            64
+        }
     }
 
     /// Oslobađa mpv instancu kada plejer nije aktivan (na Androidu po zatvaranju plejera ili manjku RAM-a).
@@ -533,9 +542,33 @@ impl Player {
         ];
         if cfg!(target_os = "android") {
             // Android: jednostavniji (brži) prikaz na slabijim TV/projektor čipovima, AudioTrack
-            // izlaz, font za titlove koje crta mpv (libass nema sistemske fontove)
+            // izlaz, bez PBO i HDR compute shader-a (često trepere/ruše Mali GLES drajvere),
+            // bez mpv OSD-a (interfejs crta Slint -> libass/fontconfig se ne učitava dok zaista nema ugrađenog titla),
+            // font za titlove koje crta mpv (libass nema sistemske fontove)
             opts.push(("profile".into(), "fast".into()));
             opts.push(("ao".into(), "audiotrack,opensles".into()));
+            opts.push(("osd-level".into(), "0".into()));
+            opts.push(("opengl-pbo".into(), "no".into()));
+            opts.push(("hdr-compute-peak".into(), "no".into()));
+            opts.push(("tone-mapping".into(), "reinhard".into()));
+            if lumo_core::prefs::is_low_ram_android() {
+                // 32-bit / <= 1.5 GB Android (projektori / TV stick-ovi): 8-bitni FBO, bez shader/LUT
+                // keševa i ograničene niti dekodera da 1080p HEVC troši minimalno RAM-a
+                opts.push(("fbo-format".into(), "rgba8".into()));
+                opts.push(("vd-lavc-dr".into(), "no".into()));
+                opts.push(("vd-lavc-threads".into(), "2".into()));
+                opts.push(("ad-lavc-threads".into(), "1".into()));
+                opts.push(("demuxer-readahead-secs".into(), "12".into()));
+                opts.push(("gpu-shader-cache".into(), "no".into()));
+                opts.push(("icc-profile-auto".into(), "no".into()));
+                opts.push(("deband".into(), "no".into()));
+                opts.push(("sigmoid-upscaling".into(), "no".into()));
+                opts.push(("correct-downscaling".into(), "no".into()));
+                opts.push(("scale".into(), "bilinear".into()));
+                opts.push(("dscale".into(), "bilinear".into()));
+                opts.push(("cscale".into(), "bilinear".into()));
+                opts.push(("dither".into(), "no".into()));
+            }
             opts.retain(|(k, _)| k != "screenshot-directory");
             #[cfg(target_os = "android")]
             opts.extend(crate::android::mpv_options());
@@ -806,6 +839,14 @@ impl Player {
                 }
             }
         }
+        // Na 32-bitnom Androidu / uređajima sa malo RAM-a oslobodi keširane postere (30–50 MB)
+        // pre pokretanja libmpv + MediaCodec-a; slike se po izlasku odmah vraćaju iz disk keša.
+        if cfg!(target_os = "android") && (cfg!(target_pointer_width = "32") || lumo_core::prefs::total_ram_bytes() < (5u64 << 29)) {
+            crate::ui::images::images().borrow_mut().clear();
+            self.core.cache_clear();
+            #[cfg(target_os = "android")]
+            crate::android::purge_allocator();
+        }
         if !self.ensure_mpv() {
             return;
         }
@@ -980,8 +1021,21 @@ impl Player {
         let Some(m) = self.mpv.clone() else { return };
         // lokalni torrent server već kešira fajl na disku (klizni prozor), pa mpv ne mora da duplira stotine MB u RAM-u
         let (max_mib, back_mib) = if local_torrent {
-            let cap = if cfg!(target_os = "android") { 16 } else { 32 };
-            let back = if cfg!(target_os = "android") { 4 } else { 16 };
+            let low = lumo_core::prefs::is_low_ram_android();
+            let cap = if low {
+                8
+            } else if cfg!(target_os = "android") {
+                16
+            } else {
+                32
+            };
+            let back = if low {
+                2
+            } else if cfg!(target_os = "android") {
+                4
+            } else {
+                16
+            };
             (self.normal_max_bytes_mib().min(cap), back)
         } else {
             (self.normal_max_bytes_mib(), Self::normal_back_bytes_mib())
@@ -2562,6 +2616,9 @@ impl Player {
         });
         let r = self.intro_audio.or(stored).or(self.intro_db);
         self.intro_range = r.filter(|r| r.1 > r.0);
+        if let Some(s) = &self.intro_session {
+            s.set_known_intro(self.intro_range.is_some());
+        }
         if let Some(tr) = &self.tracker {
             if tr.lock().set_intro_range(self.intro_range) {
                 self.last_cue_key = None;
@@ -2575,6 +2632,9 @@ impl Player {
             _ => self.set_mark(-1.0, -1.0),
         }
         self.check_intro();
+        if self.intro_range.is_some() && lumo_core::prefs::is_low_ram_android() {
+            self.update_analysis(None);
+        }
     }
 
     fn set_mark(&mut self, a: f32, b: f32) {
@@ -2672,7 +2732,7 @@ impl Player {
         self.sync_live();
         let need = self.analysis_needed();
         if !need {
-            if self.analyzer.is_some() && !(self.intro_session.is_some() || self.core.prefs.auto_sub_sync()) {
+            if self.analyzer.is_some() {
                 self.stop_analysis();
             }
             return;
@@ -2702,16 +2762,24 @@ impl Player {
             let s = live2.intro.lock().clone();
             s.is_some_and(|s| !s.closed() && s.needs_audio(Some(ms)))
         });
-        let use_hold = url.starts_with("http") && !url.contains("peek=1");
+        let is_remote_http = url.starts_with("http") && !url.contains("peek=1");
+        let use_hold = is_remote_http || cfg!(target_os = "android");
         let hold: Option<Box<dyn Fn() -> bool + Send + Sync>> = if use_hold {
             Some(Box::new(move || {
-                // HTTP izvor: analiza je druga veza ka istom fajlu; dok plejer puni bafer, analiza čeka
+                // Reprodukcija ima prednost: na Androidu sačekaj da video krene i stabilizuje se (~3 s)
+                // pre nego što druga mpv instanca krene da dekodira zvuk, da ne optereti CPU/RAM na startu.
                 let l = &live3;
-                if !l.active.load(Ordering::Relaxed) {
+                if !l.active.load(Ordering::SeqCst) {
                     return false;
                 }
                 if l.buffering.load(Ordering::Relaxed) {
                     return true;
+                }
+                if cfg!(target_os = "android") && (!l.restarted.load(Ordering::Relaxed) || l.time_pos_ms.load(Ordering::Relaxed) < 3_000) {
+                    return true;
+                }
+                if !is_remote_http {
+                    return false;
                 }
                 if l.paused.load(Ordering::Relaxed) {
                     return false;
