@@ -198,8 +198,10 @@ pub fn images_bind(ui: &MainWindow) {
     let w = ui.as_weak();
     g.on_want(move |url, lw, lh| {
         let f = w.upgrade().map(|u| u.window().scale_factor()).unwrap_or(1.0);
-        let pw = (lw * f).round().max(1.0) as u32;
-        let ph = (lh * f).round().max(1.0) as u32;
+        // Desktop: 1.25× supersampling čuva oštrinu i kad se poster uveća (1.1× fokus/hover)
+        let boost = if cfg!(target_os = "android") { 1.0 } else { 1.25 };
+        let pw = (lw * f * boost).round().max(1.0) as u32;
+        let ph = (lh * f * boost).round().max(1.0) as u32;
         images::images().borrow_mut().want(url.as_str(), pw, ph);
     });
     let w = ui.as_weak();

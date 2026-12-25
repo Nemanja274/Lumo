@@ -3,12 +3,16 @@ import { Theme } from "../theme.slint";
 import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { BackButton, Icon } from "../widgets.slint";
-import { SettingRow, Page } from "../structs.slint";
+import { SubRow } from "../subtitles.slint";
+import { SettingRow, Page, SubLine, SubStyleData } from "../structs.slint";
 import { Keys, App } from "../app.slint";
 
 export global SettingsState {
     in property <[SettingRow]> rows;
-    in property <bool> advanced;
+    // 0 = glavna, 1 = napredna, 2 = izgled titlova
+    in property <int> subpage;
+    in property <SubStyleData> sub-style;
+    in property <[SubLine]> sub-preview-lines;
     in property <string> version-label;
     // 0 nazad, 1 lista
     in property <int> zone: 1;
@@ -47,6 +51,11 @@ component SettingItem inherits Rectangle {
         if (name == "shield") { return Icons.shield; }
         if (name == "lock") { return Icons.lock; }
         if (name == "block") { return Icons.block; }
+        if (name == "palette") { return Icons.palette; }
+        if (name == "opacity") { return Icons.opacity; }
+        if (name == "layers") { return Icons.layers; }
+        if (name == "backdrop") { return Icons.backdrop; }
+        if (name == "restore") { return Icons.restore; }
         return Icons.tune;
     }
 
@@ -148,23 +157,36 @@ component SettingItem inherits Rectangle {
 
             if item.value != "": Rectangle {
                 y: (parent.height - self.height) / 2;
-                width: min(val-lbl.preferred-width + Theme.dp(20), max-val-w);
+                width: min(val-row.preferred-width + Theme.dp(20), max-val-w);
                 height: Theme.dp(28);
                 border-radius: Theme.dp(8);
                 background: item.muted-value ? #ffffff0d : (lit ? #ffb5472b : #ffb54718);
                 border-width: 1px;
                 border-color: item.muted-value ? #ffffff14 : #ffb54738;
-                val-lbl := Text {
+                val-row := HorizontalLayout {
                     x: Theme.dp(10);
                     width: parent.width - Theme.dp(20);
                     height: parent.height;
-                    text: item.value;
-                    color: item.muted-value ? Theme.text2 : Theme.accent;
-                    font-size: Theme.sp(13);
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    overflow: elide;
+                    spacing: Theme.dp(7);
+                    alignment: center;
+                    if item.has-swatch: Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: Theme.dp(12);
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: item.swatch;
+                        border-width: 1px;
+                        border-color: #FFFFFF55;
+                    }
+                    Text {
+                        text: item.value;
+                        color: item.muted-value ? Theme.text2 : Theme.accent;
+                        font-size: Theme.sp(13);
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
 
@@ -193,7 +215,7 @@ export component SettingsPage inherits FocusScope {
     property <length> content-x: round((root.width - content-w) / 2 / 1px) * 1px;
     property <int> seq: SettingsState.view-seq;
     changed seq => {
-        if (SettingsState.advanced || SettingsState.current <= 0) {
+        if (SettingsState.subpage != 0 || SettingsState.current <= 0) {
             list.scroll-to({ x: 0, y: 0 }, ScrollBehavior.instant);
         }
     }
@@ -221,14 +243,22 @@ export component SettingsPage inherits FocusScope {
             width: parent.width - self.x - (ver-pill.visible ? ver-pill.width + Theme.dp(12) : 0px);
             spacing: Theme.dp(2);
             Text {
-                text: SettingsState.advanced ? Tr.t("Advanced settings", "Napredna podešavanja") : Tr.t("Settings", "Podešavanja");
+                text: SettingsState.subpage == 1
+                    ? Tr.t("Advanced settings", "Napredna podešavanja")
+                    : (SettingsState.subpage == 2 ? Tr.t("Subtitle appearance", "Izgled titlova") : Tr.t("Settings", "Podešavanja"));
                 color: Theme.text;
                 font-size: Theme.sp(App.phone ? 22 : 26);
                 font-weight: 700;
                 overflow: elide;
             }
-            if SettingsState.advanced: Text {
+            if SettingsState.subpage == 1: Text {
                 text: Tr.t("Settings  ›  Privacy, engine, performance & storage", "Podešavanja  ›  Privatnost, engine, performanse i memorija");
+                color: Theme.text2;
+                font-size: Theme.sp(12.5);
+                overflow: elide;
+            }
+            if SettingsState.subpage == 2: Text {
+                text: Tr.t("Settings  ›  Subtitles  ›  Colors, edge & background", "Podešavanja  ›  Titlovi  ›  Boje, ivice i pozadina");
                 color: Theme.text2;
                 font-size: Theme.sp(12.5);
                 overflow: elide;
@@ -236,7 +266,7 @@ export component SettingsPage inherits FocusScope {
         }
 
         ver-pill := Rectangle {
-            visible: !SettingsState.advanced && SettingsState.version-label != "";
+            visible: SettingsState.subpage == 0 && SettingsState.version-label != "";
             x: parent.width - self.width;
             y: (parent.height - self.height) / 2;
             width: ver-lbl.preferred-width + Theme.dp(22);
@@ -256,9 +286,77 @@ export component SettingsPage inherits FocusScope {
         }
     }
 
+    // Pregled uživo za izgled titlova (uvek vidljiv iznad liste opcija)
+    property <length> preview-h: Theme.dp(App.phone ? 124 : 152);
+    if SettingsState.subpage == 2: Rectangle {
+        x: content-x;
+        y: head.y + head.height + Theme.dp(14);
+        width: content-w;
+        height: root.preview-h;
+        border-radius: Theme.dp(14);
+        background: @linear-gradient(135deg, #1A263D 0%, #101829 45%, #2D231B 100%);
+        border-width: 1px;
+        border-color: #FFFFFF1F;
+        clip: true;
+
+        // blaga svetla i tamna zona u pozadini da se jasno vidi kontrast i svetlih i tamnih titlova
+        Rectangle {
+            x: parent.width * 0.52;
+            y: -Theme.dp(28);
+            width: parent.width * 0.55;
+            height: parent.height * 0.95;
+            border-radius: self.height / 2;
+            background: @linear-gradient(180deg, #FFB54724 0%, #FFB54700 100%);
+        }
+        Rectangle {
+            x: 0;
+            y: parent.height * 0.45;
+            width: parent.width;
+            height: parent.height * 0.55;
+            background: @linear-gradient(180deg, #00000000 0%, #050810B8 100%);
+        }
+
+        // oznaka u gornjem levom uglu
+        Rectangle {
+            x: Theme.dp(12);
+            y: Theme.dp(10);
+            width: badge-lbl.preferred-width + Theme.dp(16);
+            height: Theme.dp(22);
+            border-radius: self.height / 2;
+            background: #0B0E14A8;
+            border-width: 1px;
+            border-color: #FFFFFF1A;
+            badge-lbl := Text {
+                text: Tr.t("LIVE PREVIEW", "PREGLED UŽIVO");
+                color: #C7D0E0;
+                font-size: Theme.sp(10);
+                font-weight: 700;
+                letter-spacing: Theme.dp(0.8);
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // sam primer titla (isti SubRow kao u plejeru)
+        VerticalLayout {
+            property <length> p-size: max(12px, SettingsState.sub-style.size-factor * Theme.dp(App.phone ? 310 : 390));
+            width: parent.width - Theme.dp(28);
+            x: Theme.dp(14);
+            y: parent.height - self.preferred-height - Theme.dp(14);
+            height: self.preferred-height;
+            alignment: end;
+            spacing: SettingsState.sub-style.has-bg ? Theme.dp(3) : 0px;
+            for l in SettingsState.sub-preview-lines: SubRow {
+                line: l;
+                size: parent.p-size;
+                style: SettingsState.sub-style;
+            }
+        }
+    }
+
     list := Flickable {
         x: content-x - Theme.dp(6);
-        y: head.y + head.height + Theme.dp(14);
+        y: SettingsState.subpage == 2 ? (head.y + head.height + root.preview-h + Theme.dp(24)) : (head.y + head.height + Theme.dp(14));
         width: content-w + Theme.dp(12);
         height: root.height - self.y;
         content-height: col.preferred-height + Theme.dp(40);

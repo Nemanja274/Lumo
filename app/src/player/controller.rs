@@ -16,7 +16,7 @@ use lumo_core::awake::ScreenAwake;
 use lumo_core::i18n::{is_sr, tr};
 use lumo_core::lang;
 use lumo_core::library::{is_finished, Entry};
-use lumo_core::prefs::{sub_size_names, INTRO_AUTO, INTRO_OFF, SUB_SIZES};
+use lumo_core::prefs::{SubColorOpt, SubStyle, INTRO_AUTO, INTRO_OFF, SUB_SIZES};
 use lumo_core::subs::intro::{Db, SeriesResult};
 use lumo_core::subs::intro_service::{self, IntroSession};
 use lumo_core::subs::subtitles::{self as subtitles, SubtitleTrack};
@@ -263,6 +263,9 @@ pub struct Player {
     intro_skipped: bool,
     intro_db_job: u64,
     pub episodes_open: bool,
+    pub sub_style_open: bool,
+    pub sub_style_sub: Option<&'static str>,
+    pub sub_style_focus: i32,
 
     // analiza zvuka
     analyzer: Option<AudioAnalyzer>,
@@ -416,6 +419,9 @@ impl Player {
             intro_skipped: false,
             intro_db_job: 0,
             episodes_open: false,
+            sub_style_open: false,
+            sub_style_sub: None,
+            sub_style_focus: 0,
             analyzer: None,
             focus: Focus::Page,
             repeat_count: 0,
@@ -654,8 +660,89 @@ impl Player {
                 }
             });
         self.mpv = Some(m.clone());
+        self.apply_mpv_sub_style();
         video::set_mpv(Some(m));
         true
+    }
+
+    /// Primenjuje kompletan stil titlova (veličina, boja, providnost, ivica, pozadina) na libmpv za ugrađene titlove.
+    pub fn apply_mpv_sub_style(&self) {
+        let Some(m) = self.m() else { return };
+        let st: SubStyle = self.core.prefs.sub_style();
+        let size = st.size_px();
+        let _ = m.set_str("sub-font-size", &format!("{:.1}", size * 4.0 / 3.0));
+        let _ = m.set_double("sub-scale", size as f64 / 28.0);
+        let _ = m.set_str("sub-color", &st.font_color().mpv_hex(st.font_opacity));
+        let _ = m.set_str("sub-ass-override", if st.is_default_visual() { "scale" } else { "yes" });
+
+        if st.bg_opacity > 0 {
+            let bg_hex = st.bg_color().mpv_hex(st.bg_opacity);
+            let _ = m.set_str("sub-back-color", &bg_hex);
+            if m.set_str("sub-border-style", "background-box").is_err() {
+                let _ = m.set_str("sub-border-style", "opaque-box");
+            }
+            let _ = m.set_str("sub-border-size", "3.0");
+            let _ = m.set_str("sub-shadow-offset", "0");
+            let _ = m.set_str("sub-border-color", &bg_hex);
+        } else {
+            let _ = m.set_str("sub-border-style", "outline-and-shadow");
+            let edge_col = st.edge_color();
+            let edge_hex = edge_col.mpv_hex(st.font_opacity);
+            let soft_pct = ((st.font_opacity as u16 * 75) / 100) as u8;
+            let soft_hex = edge_col.mpv_hex(soft_pct);
+            let half_pct = ((st.font_opacity as u16 * 50) / 100) as u8;
+            let half_hex = edge_col.mpv_hex(half_pct);
+            let _ = SubColorOpt::alpha_byte(st.font_opacity);
+            match st.edge().code {
+                0 => {
+                    // None
+                    let _ = m.set_str("sub-border-size", "0");
+                    let _ = m.set_str("sub-shadow-offset", "0");
+                    let _ = m.set_str("sub-back-color", "#00000000");
+                    let _ = m.set_str("sub-shadow-color", "#00000000");
+                }
+                1 => {
+                    // Raised
+                    let _ = m.set_str("sub-border-size", "1.0");
+                    let _ = m.set_str("sub-border-color", &edge_hex);
+                    let _ = m.set_str("sub-shadow-offset", "2.2");
+                    let _ = m.set_str("sub-back-color", &soft_hex);
+                    let _ = m.set_str("sub-shadow-color", &soft_hex);
+                }
+                2 => {
+                    // Depressed
+                    let _ = m.set_str("sub-border-size", "1.2");
+                    let _ = m.set_str("sub-border-color", &edge_hex);
+                    let _ = m.set_str("sub-shadow-offset", "1.4");
+                    let _ = m.set_str("sub-back-color", &soft_hex);
+                    let _ = m.set_str("sub-shadow-color", &soft_hex);
+                }
+                4 => {
+                    // Drop Shadow
+                    let _ = m.set_str("sub-border-size", "0.5");
+                    let _ = m.set_str("sub-border-color", &half_hex);
+                    let _ = m.set_str("sub-shadow-offset", "2.8");
+                    let _ = m.set_str("sub-back-color", &soft_hex);
+                    let _ = m.set_str("sub-shadow-color", &soft_hex);
+                }
+                _ => {
+                    // Uniform (3)
+                    let _ = m.set_str("sub-border-size", "2.6");
+                    let _ = m.set_str("sub-border-color", &edge_hex);
+                    let _ = m.set_str("sub-shadow-offset", "0");
+                    let _ = m.set_str("sub-back-color", "#00000000");
+                    let _ = m.set_str("sub-shadow-color", "#00000000");
+                }
+            }
+        }
+    }
+
+    /// Osvežava izgled titlova (i u Slint prikazu i u libmpv-u) posle promene u plejeru ili podešavanjima.
+    pub fn refresh_sub_style(&mut self) {
+        self.apply_mpv_sub_style();
+        self.last_cue_key = None;
+        self.sub_changed();
+        super::page::push_sub_style(self);
     }
 
     pub fn warm_up(&mut self) {
@@ -949,6 +1036,9 @@ impl Player {
         self.current_sub_ref = None;
         self.controls_visible = false;
         self.episodes_open = false;
+        self.sub_style_open = false;
+        self.sub_style_sub = None;
+        self.sub_style_focus = 0;
         self.external_mode = false;
         self.external_after_prepare = false;
         video::set_visible(false);
@@ -1062,6 +1152,7 @@ impl Player {
             self.reset_subtitles();
         }
         self.configure_sub_langs();
+        self.apply_mpv_sub_style();
         self.loaded_video_id = Some(self.ctx.video_id.clone());
         self.file_loaded = false;
         self.restarted = false;
@@ -2026,11 +2117,10 @@ impl Player {
             format!("{}{}", if self.current_sub_ref.is_none() && !embedded_on { "✓ " } else { "" }, tr("Off", "Isključeni")),
             Box::new(|| with_player(|p| p.disable_subs())),
         ));
-        let size_names = sub_size_names();
-        let size = self.core.prefs.sub_size().min(size_names.len() - 1);
+        let style_summary = self.core.prefs.sub_style().summary();
         options.push((
-            format!("Aa  {} · {}", tr("Subtitle size", "Veličina titla"), size_names[size]),
-            Box::new(|| with_player(|p| p.show_sub_size_dialog())),
+            format!("Aa  {} · {style_summary} ›", tr("Subtitle appearance", "Izgled titlova")),
+            Box::new(|| with_player(|p| super::page::open_sub_style(p))),
         ));
         options.push((
             format!("{} · {}", tr("Auto-sync", "Auto-sinhronizacija"), self.auto_sync_label()),
@@ -2099,25 +2189,6 @@ impl Player {
             ));
         }
         later(move || dialogs::menu(tr("Subtitles", "Titlovi"), options));
-    }
-
-    fn show_sub_size_dialog(&mut self) {
-        let labels: Vec<String> = sub_size_names().iter().map(|s| s.to_string()).collect();
-        let sel = self.core.prefs.sub_size() as i32;
-        later(move || {
-            dialogs::choose(tr("Subtitle size", "Veličina titla"), &labels, sel, |i| {
-                with_player(|p| {
-                    p.core.prefs.set_sub_size(i);
-                    if let Some(m) = p.m() {
-                        let _ = m.set_str("sub-font-size", &format!("{:.1}", SUB_SIZES[i] * 4.0 / 3.0));
-                        let _ = m.set_double("sub-scale", SUB_SIZES[i] as f64 / 28.0);
-                    }
-                    p.last_cue_key = None;
-                    p.sub_changed();
-                    p.show_hint(&format!("{}: {}", tr("Subtitle size", "Veličina titla"), sub_size_names()[i]), 2_500, false);
-                })
-            })
-        });
     }
 
     pub fn offset_label(&self) -> String {
@@ -2648,7 +2719,7 @@ impl Player {
     /// Dugme dok traje uvod; u automatskom režimu jedan skok po epizodi.
     pub fn check_intro(&mut self) {
         let mode = self.core.prefs.intro_mode();
-        let Some(r) = self.intro_range.filter(|_| self.active && mode != INTRO_OFF && self.pending_seek < 0 && !self.episodes_open && self.seekable) else {
+        let Some(r) = self.intro_range.filter(|_| self.active && mode != INTRO_OFF && self.pending_seek < 0 && !self.episodes_open && !self.sub_style_open && self.seekable) else {
             self.set_skip_visible(false);
             return;
         };

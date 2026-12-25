@@ -108,6 +108,7 @@ impl Dialogs {
         g.set_radio(false);
         g.set_selected(-1);
         g.set_options(strings(&[]));
+        g.set_option_colors(ModelRc::new(VecModel::<slint::Color>::default()));
         g.set_checked(ModelRc::new(VecModel::<bool>::default()));
         self.sync(ui);
         g.set_kind(kind.code());
@@ -140,6 +141,11 @@ pub fn menu(title: &str, options: Vec<(String, Action)>) {
 
 /// Izbor jedne opcije (radio) sa ✓ na trenutnoj.
 pub fn choose(title: &str, labels: &[String], selected: i32, on_pick: impl FnOnce(usize) + 'static) {
+    choose_colored(title, labels, &[], selected, on_pick);
+}
+
+/// Izbor jedne opcije (radio) sa opcionim krugom boje pored svake stavke.
+pub fn choose_colored(title: &str, labels: &[String], colors: &[slint::Color], selected: i32, on_pick: impl FnOnce(usize) + 'static) {
     let a = app();
     let ui = a.ui();
     let mut d = a.dialogs.borrow_mut();
@@ -151,6 +157,7 @@ pub fn choose(title: &str, labels: &[String], selected: i32, on_pick: impl FnOnc
     d.open(&ui, Kind::List, title, "", &[lumo_core::i18n::tr("Cancel", "Otkaži").to_string()]);
     let g = ui.global::<Dialog>();
     g.set_options(strings(labels));
+    g.set_option_colors(ModelRc::new(VecModel::from(colors.to_vec())));
     g.set_radio(true);
     g.set_selected(selected);
 }

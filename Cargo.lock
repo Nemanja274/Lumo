@@ -3480,7 +3480,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lumo"
-version = "2.0.5"
+version = "2.0.6"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "lumo-core"
-version = "2.0.5"
+version = "2.0.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -4,9 +4,12 @@ use crate::app::{app, spawn, App, KeyIn, K};
 use crate::ui::dialogs::{self, Action, LoginOpts};
 use crate::{MainWindow, Page, SettingRow, SettingsState, Theme, Tr};
 use lumo_core::i18n::{self, is_sr, tr};
-use lumo_core::prefs::{auto_buffer_mb, hwdec_names, intro_names, sub_size_names, BUFFER_OPTIONS_MB, HWDEC_VALUES};
+use lumo_core::prefs::{
+    auto_buffer_mb, hwdec_names, intro_names, sub_bg_opacity_label, sub_opacity_label, sub_size_names, BUFFER_OPTIONS_MB, HWDEC_VALUES, SUB_BG_COLORS, SUB_BG_OPACITIES, SUB_EDGES, SUB_EDGE_COLORS,
+    SUB_FONT_COLORS, SUB_OPACITIES,
+};
 use lumo_core::{lang, paths, quality};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{Color, ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -14,15 +17,33 @@ use std::rc::Rc;
 const SERBIAN: [&str; 3] = ["srp", "hrv", "bos"];
 const ANDROID: bool = cfg!(target_os = "android");
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum SubPage {
+    #[default]
+    Main,
+    Advanced,
+    Subtitles,
+}
+
+impl SubPage {
+    fn code(self) -> i32 {
+        match self {
+            SubPage::Main => 0,
+            SubPage::Advanced => 1,
+            SubPage::Subtitles => 2,
+        }
+    }
+}
+
 pub struct Settings {
     keys: Vec<&'static str>,
     model: Rc<VecModel<SettingRow>>,
     /// 0 nazad, 1 spisak
     zone: i32,
     current: i32,
-    /// podmeni „Napredna podešavanja“
-    advanced: bool,
-    /// zapamćen indeks u glavnom meniju pre ulaska u Napredna podešavanja
+    /// trenutni podmeni (Glavna / Napredna / Izgled titlova)
+    subpage: SubPage,
+    /// zapamćen indeks u glavnom meniju pre ulaska u podmeni
     main_current: i32,
     view_seq: i32,
     /// veličina keša (računa se u pozadini)
@@ -36,7 +57,7 @@ impl Default for Settings {
             model: Rc::new(VecModel::default()),
             zone: 1,
             current: 0,
-            advanced: false,
+            subpage: SubPage::Main,
             main_current: 0,
             view_seq: 0,
             cache: "…".into(),
@@ -53,6 +74,7 @@ struct ItemSpec {
     summary: String,
     chevron: bool,
     muted_value: bool,
+    swatch: Option<Color>,
 }
 
 fn lang_label(codes: &str) -> String {
@@ -160,7 +182,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
     } else {
         format!("{n} addons")
     };
-    let sub_names = sub_size_names();
+    let sub_style = p.sub_style();
     let inames = intro_names();
     let ui_lang_idx = i18n::LANGS.iter().position(|x| *x == p.ui_lang()).unwrap_or(0);
     let g_general = tr("GENERAL", "OPŠTE");
@@ -178,6 +200,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             summary: tr("Interface language (English or Serbian)", "Jezik korisničkog interfejsa (Engleski ili Srpski)").into(),
             chevron: false,
             muted_value: false,
+            swatch: None,
         },
         ItemSpec {
             key: "stremio",
@@ -188,6 +211,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             summary: ss,
             chevron: false,
             muted_value: !logged_in,
+            swatch: None,
         },
         ItemSpec {
             key: "addons",
@@ -198,6 +222,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             summary: tr("Catalogs, streams and subtitles: add, reorder or remove addons", "Katalozi, izvori i titlovi: dodavanje, redosled i uklanjanje addona").into(),
             chevron: true,
             muted_value: false,
+            swatch: None,
         },
         ItemSpec {
             key: "subLangs",
@@ -208,6 +233,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             summary: tr("Only subtitles in these languages are shown in the player", "U plejeru se prikazuju samo titlovi na ovim jezicima").into(),
             chevron: false,
             muted_value: false,
+            swatch: None,
         },
         ItemSpec {
             key: "autoSubs",
@@ -218,16 +244,22 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             summary: tr("Picks the first subtitle matching your language order", "Bira prvi titl po redosledu jezika").into(),
             chevron: false,
             muted_value: !p.auto_subs(),
+            swatch: None,
         },
         ItemSpec {
-            key: "subSize",
+            key: "subStyle",
             group: g_subs,
-            icon: "format-size",
-            title: tr("Subtitle size", "Veličina titlova").into(),
-            value: sub_names[p.sub_size().min(sub_names.len() - 1)].into(),
-            summary: tr("Can also be changed in the player (Subtitles → Size)", "Može da se menja i u plejeru (Titlovi → Veličina)").into(),
-            chevron: false,
+            icon: "palette",
+            title: tr("Subtitle appearance", "Izgled titlova").into(),
+            value: sub_style.summary(),
+            summary: tr(
+                "Font color, opacity, size, character edge & background (also available live in the player)",
+                "Boja teksta, providnost, veličina, ivica slova i pozadina (dostupno i uživo u plejeru)",
+            )
+            .into(),
+            chevron: true,
             muted_value: false,
+            swatch: Some(crate::player::page::color_of(sub_style.font_color(), 100)),
         },
         ItemSpec {
             key: "autoSubSync",
@@ -242,6 +274,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: !p.auto_sub_sync(),
+            swatch: None,
         },
         ItemSpec {
             key: "introMode",
@@ -256,6 +289,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: p.intro_mode() == 0,
+            swatch: None,
         },
         ItemSpec {
             key: "quality",
@@ -266,6 +300,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             summary: tr("Disabled qualities are hidden from the streams list", "Isključeni kvaliteti se ne prikazuju u listi izvora").into(),
             chevron: false,
             muted_value: false,
+            swatch: None,
         },
     ];
     if !ANDROID {
@@ -282,6 +317,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: true,
+            swatch: None,
         });
     }
     out.push(ItemSpec {
@@ -297,6 +333,7 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
         .into(),
         chevron: true,
         muted_value: true,
+        swatch: None,
     });
     let (upd_val, upd_sum) = crate::ui::update::settings_row(a);
     let upd_muted = upd_val == tr("Up to date", "Ažurno") || upd_val == tr("Not configured", "Nije podešeno");
@@ -309,8 +346,115 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
         summary: upd_sum,
         chevron: false,
         muted_value: upd_muted,
+        swatch: None,
     });
     out
+}
+
+/// Podmeni „Izgled titlova“ (sa pregledom uživo iznad).
+fn subtitle_rows(a: &App) -> Vec<ItemSpec> {
+    let st = a.core.prefs.sub_style();
+    let sizes = sub_size_names();
+    let fc = st.font_color();
+    let ec = st.edge_color();
+    let bc = st.bg_color();
+    let no_edge = st.edge().code == 0;
+    let no_bg = st.bg_opacity == 0;
+    let g_text = tr("TEXT", "TEKST");
+    let g_edge = tr("CHARACTER EDGE", "IVICA SLOVA");
+    let g_bg = tr("BACKGROUND", "POZADINA");
+    let g_reset = tr("ACTIONS", "RADNJE");
+
+    vec![
+        ItemSpec {
+            key: "subFontColor",
+            group: g_text,
+            icon: "palette",
+            title: tr("Font color", "Boja teksta").into(),
+            value: fc.label().into(),
+            summary: tr("Color of subtitle lettering", "Boja slova titla").into(),
+            chevron: false,
+            muted_value: false,
+            swatch: Some(crate::player::page::color_of(fc, 100)),
+        },
+        ItemSpec {
+            key: "subFontOpacity",
+            group: g_text,
+            icon: "opacity",
+            title: tr("Font opacity", "Providnost teksta").into(),
+            value: sub_opacity_label(st.font_opacity),
+            summary: tr("Transparency of subtitle text", "Providnost slova titla").into(),
+            chevron: false,
+            muted_value: false,
+            swatch: None,
+        },
+        ItemSpec {
+            key: "subSize",
+            group: g_text,
+            icon: "format-size",
+            title: tr("Font size", "Veličina teksta").into(),
+            value: sizes[st.size_idx.min(sizes.len() - 1)].into(),
+            summary: tr("Scales proportionally with screen height", "Skalira se proporcionalno visini ekrana").into(),
+            chevron: false,
+            muted_value: false,
+            swatch: None,
+        },
+        ItemSpec {
+            key: "subEdge",
+            group: g_edge,
+            icon: "layers",
+            title: tr("Character edge", "Ivica slova").into(),
+            value: st.edge().label().into(),
+            summary: tr("None, Raised, Depressed, Uniform outline, or Drop Shadow", "Bez ivice, Izdignuto, Uvučeno, Okvir ili Senka").into(),
+            chevron: false,
+            muted_value: no_edge,
+            swatch: None,
+        },
+        ItemSpec {
+            key: "subEdgeColor",
+            group: g_edge,
+            icon: "palette",
+            title: tr("Edge color", "Boja ivice").into(),
+            value: ec.label().into(),
+            summary: tr("Color of the outline or shadow around letters", "Boja okvira ili senke oko slova").into(),
+            chevron: false,
+            muted_value: no_edge,
+            swatch: Some(crate::player::page::color_of(ec, 100)),
+        },
+        ItemSpec {
+            key: "subBgColor",
+            group: g_bg,
+            icon: "backdrop",
+            title: tr("Background color", "Boja pozadine").into(),
+            value: bc.label().into(),
+            summary: tr("Color of the backdrop behind subtitle lines", "Boja pozadine iza redova titla").into(),
+            chevron: false,
+            muted_value: no_bg,
+            swatch: Some(crate::player::page::color_of(bc, 100)),
+        },
+        ItemSpec {
+            key: "subBgOpacity",
+            group: g_bg,
+            icon: "opacity",
+            title: tr("Background opacity", "Providnost pozadine").into(),
+            value: sub_bg_opacity_label(st.bg_opacity),
+            summary: tr("Set above 0% to show a shaded box behind subtitles", "Postavi iznad 0% za tamnu podlogu iza titlova").into(),
+            chevron: false,
+            muted_value: no_bg,
+            swatch: None,
+        },
+        ItemSpec {
+            key: "subReset",
+            group: g_reset,
+            icon: "restore",
+            title: tr("Reset to defaults", "Vrati podrazumevano").into(),
+            value: "".into(),
+            summary: tr("Restore default font size, white text, uniform outline and no background", "Vrati srednju veličinu, bela slova, okvir i bez pozadine").into(),
+            chevron: false,
+            muted_value: true,
+            swatch: None,
+        },
+    ]
 }
 
 /// Podmeni „Napredna podešavanja“.
@@ -347,6 +491,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: !priv_on,
+            swatch: None,
         },
         ItemSpec {
             key: "proxyUrl",
@@ -361,6 +506,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: proxy.trim().is_empty() || !priv_on,
+            swatch: None,
         },
         ItemSpec {
             key: "blockP2p",
@@ -375,6 +521,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: !block_p2p || !priv_on,
+            swatch: None,
         },
         ItemSpec {
             key: "server",
@@ -396,6 +543,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: false,
+            swatch: None,
         },
         ItemSpec {
             key: "buffer",
@@ -414,6 +562,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: false,
+            swatch: None,
         },
         ItemSpec {
             key: "hwdec",
@@ -428,6 +577,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: hw == "no",
+            swatch: None,
         },
         ItemSpec {
             key: "player",
@@ -442,6 +592,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: false,
+            swatch: None,
         },
         ItemSpec {
             key: "ultra",
@@ -456,6 +607,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: !p.ultra_performance(),
+            swatch: None,
         },
         ItemSpec {
             key: "notifications",
@@ -470,6 +622,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             .into(),
             chevron: false,
             muted_value: !p.notifications(),
+            swatch: None,
         },
         ItemSpec {
             key: "cache",
@@ -480,6 +633,7 @@ fn advanced_rows(a: &App, cache: &str) -> Vec<ItemSpec> {
             summary: tr("Cached poster images and addon responses", "Keširane slike postera i odgovori addona").into(),
             chevron: false,
             muted_value: true,
+            swatch: None,
         },
     ]
 }
@@ -496,7 +650,9 @@ fn push(a: &App) {
     let ui = a.ui();
     let g = ui.global::<SettingsState>();
     let s = a.settings.borrow();
-    g.set_advanced(s.advanced);
+    g.set_subpage(s.subpage.code());
+    g.set_sub_style(crate::player::page::slint_sub_style(a.core.prefs.sub_style()));
+    g.set_sub_preview_lines(crate::player::page::preview_sub_lines());
     g.set_version_label(format!("Lumo v{}", env!("CARGO_PKG_VERSION")).into());
     g.set_zone(s.zone);
     g.set_current(s.current);
@@ -505,11 +661,15 @@ fn push(a: &App) {
 
 /// Ponovo gradi redove (vrednosti); položaj i fokus ostaju.
 fn build(a: &App) {
-    let (adv, cache) = {
+    let (subpage, cache) = {
         let s = a.settings.borrow();
-        (s.advanced, s.cache.clone())
+        (s.subpage, s.cache.clone())
     };
-    let r = if adv { advanced_rows(a, &cache) } else { main_rows(a) };
+    let r = match subpage {
+        SubPage::Main => main_rows(a),
+        SubPage::Advanced => advanced_rows(a, &cache),
+        SubPage::Subtitles => subtitle_rows(a),
+    };
     {
         let mut s = a.settings.borrow_mut();
         let mut last_group = "";
@@ -528,6 +688,8 @@ fn build(a: &App) {
                     summary: it.summary.as_str().into(),
                     chevron: it.chevron,
                     muted_value: it.muted_value,
+                    swatch: it.swatch.unwrap_or_default(),
+                    has_swatch: it.swatch.is_some(),
                 }
             })
             .collect();
@@ -561,7 +723,7 @@ fn refresh_cache_size() {
 pub fn open(a: &App) {
     {
         let mut s = a.settings.borrow_mut();
-        s.advanced = false;
+        s.subpage = SubPage::Main;
         s.main_current = 0;
         s.zone = 1;
         s.current = 0;
@@ -572,36 +734,43 @@ pub fn open(a: &App) {
     refresh_cache_size();
 }
 
-/// Povratak iz podmenija „Napredna podešavanja“ nazad u glavna podešavanja.
+/// Povratak iz podmenija („Napredna podešavanja“ ili „Izgled titlova“) nazad u glavna podešavanja.
 pub fn back(a: &App) -> bool {
-    let was_adv = {
+    let was_sub = {
         let mut s = a.settings.borrow_mut();
-        if !s.advanced {
+        if s.subpage == SubPage::Main {
             return false;
         }
-        s.advanced = false;
+        s.subpage = SubPage::Main;
         s.zone = 1;
         s.current = s.main_current;
         s.view_seq += 1;
         true
     };
-    if was_adv {
+    if was_sub {
         build(a);
     }
-    was_adv
+    was_sub
 }
 
-fn open_advanced(a: &App) {
+fn open_subpage(a: &App, target: SubPage) {
     {
         let mut s = a.settings.borrow_mut();
         s.main_current = s.current;
-        s.advanced = true;
+        s.subpage = target;
         s.zone = 1;
         s.current = 0;
         s.view_seq += 1;
     }
     build(a);
-    refresh_cache_size();
+    if target == SubPage::Advanced {
+        refresh_cache_size();
+    }
+}
+
+fn after_sub_style_set(a: &App) {
+    crate::player::controller::with_player(|pl| pl.refresh_sub_style());
+    after_set(a);
 }
 
 /// Povratak na stranicu (npr. iz Addona: broj addona).
@@ -653,12 +822,69 @@ fn activate(a: &App, key: &str) {
             let p2 = p.clone();
             choose_bool(tr("Auto-enable subtitles", "Automatski uključi titlove"), [tr("Yes", "Da"), tr("No", "Ne")], p.auto_subs(), 0, move |v| p2.set_auto_subs(v));
         }
+        "subStyle" => open_subpage(a, SubPage::Subtitles),
+        "subFontColor" => {
+            let names: Vec<String> = SUB_FONT_COLORS.iter().map(|c| c.label().to_string()).collect();
+            let colors: Vec<Color> = SUB_FONT_COLORS.iter().map(|c| crate::player::page::color_of(*c, 100)).collect();
+            dialogs::choose_colored(tr("Font color", "Boja teksta"), &names, &colors, p.sub_color_idx() as i32, move |i| {
+                p.set_sub_color_idx(i);
+                after_sub_style_set(&app());
+            });
+        }
+        "subFontOpacity" => {
+            let names: Vec<String> = SUB_OPACITIES.iter().map(|o| sub_opacity_label(*o)).collect();
+            let sel = SUB_OPACITIES.iter().position(|x| *x == p.sub_opacity()).unwrap_or(0);
+            dialogs::choose(tr("Font opacity", "Providnost teksta"), &names, sel as i32, move |i| {
+                if let Some(&v) = SUB_OPACITIES.get(i) {
+                    p.set_sub_opacity(v);
+                    after_sub_style_set(&app());
+                }
+            });
+        }
         "subSize" => {
             let names: Vec<String> = sub_size_names().iter().map(|s| s.to_string()).collect();
-            dialogs::choose(tr("Subtitle size", "Veličina titlova"), &names, p.sub_size() as i32, move |i| {
+            dialogs::choose(tr("Font size", "Veličina teksta"), &names, p.sub_size() as i32, move |i| {
                 p.set_sub_size(i);
-                after_set(&app());
+                after_sub_style_set(&app());
             });
+        }
+        "subEdge" => {
+            let names: Vec<String> = SUB_EDGES.iter().map(|e| e.label().to_string()).collect();
+            dialogs::choose(tr("Character edge", "Ivica slova"), &names, p.sub_edge_idx() as i32, move |i| {
+                p.set_sub_edge_idx(i);
+                after_sub_style_set(&app());
+            });
+        }
+        "subEdgeColor" => {
+            let names: Vec<String> = SUB_EDGE_COLORS.iter().map(|c| c.label().to_string()).collect();
+            let colors: Vec<Color> = SUB_EDGE_COLORS.iter().map(|c| crate::player::page::color_of(*c, 100)).collect();
+            dialogs::choose_colored(tr("Edge color", "Boja ivice"), &names, &colors, p.sub_edge_color_idx() as i32, move |i| {
+                p.set_sub_edge_color_idx(i);
+                after_sub_style_set(&app());
+            });
+        }
+        "subBgColor" => {
+            let names: Vec<String> = SUB_BG_COLORS.iter().map(|c| c.label().to_string()).collect();
+            let colors: Vec<Color> = SUB_BG_COLORS.iter().map(|c| crate::player::page::color_of(*c, 100)).collect();
+            dialogs::choose_colored(tr("Background color", "Boja pozadine"), &names, &colors, p.sub_bg_color_idx() as i32, move |i| {
+                p.set_sub_bg_color_idx(i);
+                after_sub_style_set(&app());
+            });
+        }
+        "subBgOpacity" => {
+            let names: Vec<String> = SUB_BG_OPACITIES.iter().map(|o| sub_bg_opacity_label(*o)).collect();
+            let sel = SUB_BG_OPACITIES.iter().position(|x| *x == p.sub_bg_opacity()).unwrap_or(0);
+            dialogs::choose(tr("Background opacity", "Providnost pozadine"), &names, sel as i32, move |i| {
+                if let Some(&v) = SUB_BG_OPACITIES.get(i) {
+                    p.set_sub_bg_opacity(v);
+                    after_sub_style_set(&app());
+                }
+            });
+        }
+        "subReset" => {
+            p.reset_sub_style();
+            after_sub_style_set(a);
+            a.toast(tr("Subtitle style reset to defaults", "Izgled titlova vraćen na podrazumevano"));
         }
         "autoSubSync" => {
             let p2 = p.clone();
@@ -797,7 +1023,7 @@ fn activate(a: &App, key: &str) {
         }
         "cache" => clear_cache(a),
         "downloads" => downloads_dialog(a),
-        "advanced" => open_advanced(a),
+        "advanced" => open_subpage(a, SubPage::Advanced),
         "update" => crate::ui::update::manual_check(a),
         _ => {}
     }

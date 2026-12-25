@@ -21,13 +21,19 @@ export component PosterCard inherits Rectangle {
     property <image> img: Images.get(meta.poster, Images.version);
     property <bool> has-img: img.width > 0;
     property <string> poster-url: meta.poster;
-    property <bool> need-img: near && !Images.suspended && !has-img && poster-url != "";
+    property <bool> can-want: near && !Images.suspended && poster-url != "";
+    property <bool> need-img: can-want && !has-img;
     width: card-w;
     height: card-h + Theme.dp(6) + name-text.preferred-height;
     z: lit ? 2 : 0;
 
     changed poster-url => {
-        if (self.need-img) {
+        if (self.can-want) {
+            Images.want(self.poster-url, card-w, card-h);
+        }
+    }
+    changed can-want => {
+        if (self.can-want) {
             Images.want(self.poster-url, card-w, card-h);
         }
     }
@@ -37,7 +43,7 @@ export component PosterCard inherits Rectangle {
         }
     }
     init => {
-        if (self.need-img) {
+        if (self.can-want) {
             Images.want(self.poster-url, card-w, card-h);
         }
     }

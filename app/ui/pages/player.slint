@@ -5,7 +5,8 @@ import { Tr } from "../i18n.slint";
 import { Icons } from "../icons.slint";
 import { Icon, BackButton, TvButton, PlayerRound, PlayerAction, Spinner } from "../widgets.slint";
 import { EpisodesView } from "../lists.slint";
-import { SubLine, Span, Episode, Page } from "../structs.slint";
+import { SubRow, SubStylePanel } from "../subtitles.slint";
+import { SubLine, SubStyleData, SubStyleRow, SubStyleChoice, Span, Episode, Page } from "../structs.slint";
 import { Keys, App } from "../app.slint";
 
 export global PlayerState {
@@ -28,8 +29,15 @@ export global PlayerState {
     in property <float> intro-end: -1;
     in property <bool> skip-visible;
     in property <[SubLine]> sub-lines;
+    in property <[SubLine]> sub-preview-lines;
     // visina slova titla = faktor × visina prozora
     in property <float> sub-size-factor: 0.052;
+    in property <SubStyleData> sub-style;
+    in property <bool> sub-style-open;
+    in property <string> sub-style-submenu;
+    in property <[SubStyleRow]> sub-style-rows;
+    in property <[SubStyleChoice]> sub-style-choices;
+    in property <int> sub-style-focus;
     in property <bool> has-next;
     in property <bool> has-episodes;
     in property <int> volume: 100;
@@ -74,6 +82,11 @@ export global PlayerState {
     callback close-episodes();
     callback episode-pick(int);
     callback season-pick(int);
+    callback close-sub-style();
+    callback sub-style-back();
+    callback sub-style-open-row(int);
+    callback sub-style-pick(int);
+    callback sub-style-reset();
     callback sub-lift(float);
     callback tap();
     pure callback format-time(int) -> string;
@@ -270,37 +283,7 @@ component VolumeControl inherits HorizontalLayout {
     }
 }
 
-// Red titla: jedan stil = tekst sa prelamanjem (centriran); više stilova u redu = delovi jedan do drugog.
-component SubRow inherits VerticalLayout {
-    in property <SubLine> line;
-    in property <length> size;
-    property <length> outline: max(1.5px, root.size * 0.09);
-    if root.line.single: Text {
-        text: root.line.spans.length > 0 ? root.line.spans[0].text : root.line.plain;
-        color: root.line.spans.length > 0 && root.line.spans[0].has-color ? root.line.spans[0].color : #ffffff;
-        font-size: root.size;
-        font-weight: root.line.spans.length > 0 && root.line.spans[0].bold ? 700 : 500;
-        font-italic: root.line.spans.length > 0 && root.line.spans[0].italic;
-        stroke: #000000;
-        stroke-width: root.outline;
-        stroke-style: outside;
-        wrap: word-wrap;
-        horizontal-alignment: center;
-    }
-    if !root.line.single: HorizontalLayout {
-        alignment: center;
-        for s in root.line.spans: Text {
-            text: s.text;
-            color: s.has-color ? s.color : #ffffff;
-            font-size: root.size;
-            font-weight: s.bold ? 700 : 500;
-            font-italic: s.italic;
-            stroke: #000000;
-            stroke-width: root.outline;
-            stroke-style: outside;
-        }
-    }
-}
+// Red titla je u ../subtitles.slint (deli se sa pregledom uživo u podešavanjima).
 
 export component PlayerPage inherits FocusScope {
     key-pressed(e) => {
@@ -358,10 +341,11 @@ export component PlayerPage inherits FocusScope {
         y: root.height - root.sub-bottom - self.preferred-height;
         height: self.preferred-height;
         alignment: end;
-        spacing: 0;
+        spacing: PlayerState.sub-style.has-bg ? Theme.dp(3) : 0px;
         for l in PlayerState.sub-lines: SubRow {
             line: l;
             size: subs.size;
+            style: PlayerState.sub-style;
         }
     }
 
@@ -743,6 +727,31 @@ export component PlayerPage inherits FocusScope {
                     pick-season(i) => { PlayerState.season-pick(i); }
                 }
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- izgled titlova (lebdeći panel desno)
+    if PlayerState.sub-style-open: Rectangle {
+        // klik pored panela zatvara panel bez zatamnjivanja videa i titla
+        TouchArea {
+            clicked => { PlayerState.close-sub-style(); }
+            scroll-event(e) => { return EventResult.accept; }
+        }
+        SubStylePanel {
+            width: min(Theme.dp(360), root.width - Theme.dp(24));
+            max-h: max(Theme.dp(240), root.height - Theme.dp(48));
+            x: parent.width - self.width - Theme.dp(App.phone ? 12 : 24);
+            y: max(Theme.dp(20), round((parent.height - self.height) / 2 / 1px) * 1px - Theme.dp(12));
+            submenu-title: PlayerState.sub-style-submenu;
+            style: PlayerState.sub-style;
+            rows: PlayerState.sub-style-rows;
+            choices: PlayerState.sub-style-choices;
+            focus-index: PlayerState.sub-style-focus;
+            close => { PlayerState.close-sub-style(); }
+            go-back => { PlayerState.sub-style-back(); }
+            open-row(i) => { PlayerState.sub-style-open-row(i); }
+            pick-choice(i) => { PlayerState.sub-style-pick(i); }
+            reset => { PlayerState.sub-style-reset(); }
         }
     }
 }

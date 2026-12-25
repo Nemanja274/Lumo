@@ -87,7 +87,7 @@ fn default_cap() -> usize {
             28 << 20
         }
     } else {
-        112 << 20
+        160 << 20
     }
 }
 
@@ -224,16 +224,77 @@ fn cover_scale(sw: u32, sh: u32, w: u32, h: u32) -> f64 {
     s.min(1.0)
 }
 
+/// Podizanje URL-ova poznatih servisa (metahub.space, TMDB, IMDb/Amazon) na najviši kvalitet,
+/// uz automatski fallback na srednju i originalnu adresu ako veća slika ne postoji.
+fn candidate_urls(url: &str, req_w: u32, req_h: u32) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(3);
+    let mut push_unique = |s: String| {
+        if !s.is_empty() && !out.contains(&s) {
+            out.push(s);
+        }
+    };
+
+    if url.contains("metahub.space/") {
+        if url.contains("/poster/small/") {
+            push_unique(url.replacen("/poster/small/", "/poster/large/", 1));
+            push_unique(url.replacen("/poster/small/", "/poster/medium/", 1));
+        } else if url.contains("/poster/medium/") {
+            push_unique(url.replacen("/poster/medium/", "/poster/large/", 1));
+        } else if url.contains("/background/small/") {
+            push_unique(url.replacen("/background/small/", "/background/large/", 1));
+            push_unique(url.replacen("/background/small/", "/background/medium/", 1));
+        } else if url.contains("/background/medium/") {
+            push_unique(url.replacen("/background/medium/", "/background/large/", 1));
+        } else if url.contains("/logo/small/") {
+            push_unique(url.replacen("/logo/small/", "/logo/large/", 1));
+            push_unique(url.replacen("/logo/small/", "/logo/medium/", 1));
+        }
+    } else if url.contains("image.tmdb.org/t/p/") {
+        for small in ["/w92/", "/w154/", "/w185/", "/w300/", "/w342/", "/w500/"] {
+            if url.contains(small) {
+                if req_w.max(req_h) > 780 {
+                    push_unique(url.replacen(small, "/w1280/", 1));
+                }
+                push_unique(url.replacen(small, "/w780/", 1));
+                break;
+            }
+        }
+    } else if (url.contains("m.media-amazon.com/images/") || url.contains("ia.media-imdb.com/images/")) && url.contains("._V1_") {
+        if let Some(v1_pos) = url.find("._V1_") {
+            let tail = &url[v1_pos + 5..];
+            if let Some(dot_rel) = tail.rfind('.') {
+                let params = &tail[..dot_rel];
+                let ext = &tail[dot_rel..];
+                if !params.is_empty() && !params.contains("SX1000") && !params.contains("SY1000") && !params.contains("UX1000") {
+                    push_unique(format!("{}._V1_SX1000{}", &url[..v1_pos], ext));
+                }
+            }
+        }
+    }
+
+    push_unique(url.to_string());
+    out
+}
+
 /// Preuzimanje + dekodiranje + smanjenje tako da slika pokrije okvir (odnos stranica izvora ostaje;
 /// višak seče `image-fit: cover` pri crtanju). Ista slika tako služi za svaki oblik okvira — poster
 /// koji je negde i pozadina ne ostaje isečen za drugi oblik. Vraća i veličinu izvora.
 fn load(url: &str, w: u32, h: u32) -> Option<(SharedPixelBuffer<Rgba8Pixel>, u32, u32)> {
-    let data = if let Some(p) = url.strip_prefix("file://") {
-        std::fs::read(p).ok()?
+    let img = if let Some(p) = url.strip_prefix("file://") {
+        let data = std::fs::read(p).ok()?;
+        image::load_from_memory(&data).ok()?.to_rgba8()
     } else {
-        lumo_core::http::get_bytes(url, 20_000, 12 << 20, &[], true).ok()?
+        let mut decoded = None;
+        for cand in candidate_urls(url, w, h) {
+            if let Ok(data) = lumo_core::http::get_bytes(&cand, 20_000, 12 << 20, &[], true) {
+                if let Ok(im) = image::load_from_memory(&data) {
+                    decoded = Some(im.to_rgba8());
+                    break;
+                }
+            }
+        }
+        decoded?
     };
-    let img = image::load_from_memory(&data).ok()?.to_rgba8();
     let (sw, sh) = img.dimensions();
     if sw == 0 || sh == 0 {
         return None;
@@ -247,8 +308,13 @@ fn load(url: &str, w: u32, h: u32) -> Option<(SharedPixelBuffer<Rgba8Pixel>, u32
     }
     let src = fast_image_resize::images::Image::from_vec_u8(sw, sh, img.into_raw(), fast_image_resize::PixelType::U8x4).ok()?;
     let mut dst = fast_image_resize::images::Image::new(tw, th, fast_image_resize::PixelType::U8x4);
+    let filter = if lumo_core::prefs::is_low_ram_android() {
+        fast_image_resize::FilterType::CatmullRom
+    } else {
+        fast_image_resize::FilterType::Lanczos3
+    };
     let opts = fast_image_resize::ResizeOptions::new()
-        .resize_alg(fast_image_resize::ResizeAlg::Convolution(fast_image_resize::FilterType::Bilinear));
+        .resize_alg(fast_image_resize::ResizeAlg::Convolution(filter));
     fast_image_resize::Resizer::new().resize(&src, &mut dst, &opts).ok()?;
     Some((SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(dst.buffer(), tw, th), sw, sh))
 }
@@ -384,4 +450,64 @@ fn _assert_send() {
     fn s<T: Send>() {}
     s::<SharedPixelBuffer<Rgba8Pixel>>();
     let _ = Arc::new(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::candidate_urls;
+
+    #[test]
+    fn upgrades_metahub_posters_and_backgrounds() {
+        let p = candidate_urls("https://images.metahub.space/poster/small/tt0141842/img", 300, 450);
+        assert_eq!(
+            p,
+            vec![
+                "https://images.metahub.space/poster/large/tt0141842/img",
+                "https://images.metahub.space/poster/medium/tt0141842/img",
+                "https://images.metahub.space/poster/small/tt0141842/img",
+            ]
+        );
+        let pm = candidate_urls("https://images.metahub.space/poster/medium/tt0141842/img", 300, 450);
+        assert_eq!(
+            pm,
+            vec![
+                "https://images.metahub.space/poster/large/tt0141842/img",
+                "https://images.metahub.space/poster/medium/tt0141842/img",
+            ]
+        );
+        let bg = candidate_urls("https://images.metahub.space/background/small/tt0141842/img", 1920, 1080);
+        assert_eq!(
+            bg,
+            vec![
+                "https://images.metahub.space/background/large/tt0141842/img",
+                "https://images.metahub.space/background/medium/tt0141842/img",
+                "https://images.metahub.space/background/small/tt0141842/img",
+            ]
+        );
+    }
+
+    #[test]
+    fn upgrades_tmdb_and_imdb() {
+        let t1 = candidate_urls("https://image.tmdb.org/t/p/w185/abc.jpg", 300, 450);
+        assert_eq!(t1, vec!["https://image.tmdb.org/t/p/w780/abc.jpg", "https://image.tmdb.org/t/p/w185/abc.jpg"]);
+
+        let t2 = candidate_urls("https://image.tmdb.org/t/p/w300/bg.jpg", 1920, 1080);
+        assert_eq!(
+            t2,
+            vec![
+                "https://image.tmdb.org/t/p/w1280/bg.jpg",
+                "https://image.tmdb.org/t/p/w780/bg.jpg",
+                "https://image.tmdb.org/t/p/w300/bg.jpg",
+            ]
+        );
+
+        let im = candidate_urls("https://m.media-amazon.com/images/M/MV5B._V1_SX300.jpg", 300, 450);
+        assert_eq!(
+            im,
+            vec![
+                "https://m.media-amazon.com/images/M/MV5B._V1_SX1000.jpg",
+                "https://m.media-amazon.com/images/M/MV5B._V1_SX300.jpg",
+            ]
+        );
+    }
 }

@@ -8,7 +8,7 @@ Target amd64-unicode
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "2.0.5"
+  !define VERSION "2.0.6"
 !endif
 !ifndef SRC
   !define SRC "."

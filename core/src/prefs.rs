@@ -11,6 +11,161 @@ pub const SUB_SIZE_NAMES_EN: [&str; 5] = ["Very small", "Small", "Medium", "Larg
 /// Visina slova u pikselima za 1080p sliku (plejer skalira prema stvarnoj visini).
 pub const SUB_SIZES: [f32; 5] = [18.0, 22.0, 28.0, 34.0, 42.0];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubColorOpt {
+    pub id: &'static str,
+    pub name_en: &'static str,
+    pub name_sr: &'static str,
+    pub rgb: (u8, u8, u8),
+}
+
+impl SubColorOpt {
+    pub fn label(&self) -> &'static str {
+        if crate::i18n::is_sr() { self.name_sr } else { self.name_en }
+    }
+
+    pub fn alpha_byte(opacity_pct: u8) -> u8 {
+        ((opacity_pct.min(100) as u16 * 255 + 50) / 100) as u8
+    }
+
+    /// Format `#AARRGGBB` za libmpv opcije boja titlova.
+    pub fn mpv_hex(&self, opacity_pct: u8) -> String {
+        let a = Self::alpha_byte(opacity_pct);
+        format!("#{:02X}{:02X}{:02X}{:02X}", a, self.rgb.0, self.rgb.1, self.rgb.2)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubEdgeOpt {
+    pub id: &'static str,
+    pub code: i32,
+    pub name_en: &'static str,
+    pub name_sr: &'static str,
+}
+
+impl SubEdgeOpt {
+    pub fn label(&self) -> &'static str {
+        if crate::i18n::is_sr() { self.name_sr } else { self.name_en }
+    }
+}
+
+pub const SUB_FONT_COLORS: [SubColorOpt; 8] = [
+    SubColorOpt { id: "white", name_en: "White", name_sr: "Bela", rgb: (255, 255, 255) },
+    SubColorOpt { id: "soft_yellow", name_en: "Soft yellow", name_sr: "Blago žuta", rgb: (243, 243, 120) },
+    SubColorOpt { id: "yellow", name_en: "Yellow", name_sr: "Žuta", rgb: (255, 213, 79) },
+    SubColorOpt { id: "amber", name_en: "Amber", name_sr: "Ćilibar", rgb: (255, 181, 71) },
+    SubColorOpt { id: "cyan", name_en: "Cyan", name_sr: "Cijan", rgb: (100, 233, 255) },
+    SubColorOpt { id: "green", name_en: "Green", name_sr: "Zelena", rgb: (124, 255, 178) },
+    SubColorOpt { id: "pink", name_en: "Pink", name_sr: "Roze", rgb: (255, 154, 213) },
+    SubColorOpt { id: "light_gray", name_en: "Light gray", name_sr: "Svetlosiva", rgb: (212, 217, 226) },
+];
+
+pub const SUB_EDGE_COLORS: [SubColorOpt; 6] = [
+    SubColorOpt { id: "black", name_en: "Black", name_sr: "Crna", rgb: (0, 0, 0) },
+    SubColorOpt { id: "dark_gray", name_en: "Dark gray", name_sr: "Tamnosiva", rgb: (42, 47, 58) },
+    SubColorOpt { id: "white", name_en: "White", name_sr: "Bela", rgb: (255, 255, 255) },
+    SubColorOpt { id: "navy", name_en: "Navy", name_sr: "Tamnoplava", rgb: (13, 27, 62) },
+    SubColorOpt { id: "red", name_en: "Dark red", name_sr: "Tamnocrvena", rgb: (139, 30, 36) },
+    SubColorOpt { id: "gold", name_en: "Gold", name_sr: "Zlatna", rgb: (184, 134, 11) },
+];
+
+pub const SUB_BG_COLORS: [SubColorOpt; 6] = [
+    SubColorOpt { id: "black", name_en: "Black", name_sr: "Crna", rgb: (0, 0, 0) },
+    SubColorOpt { id: "charcoal", name_en: "Dark slate", name_sr: "Tamnosiva", rgb: (20, 25, 37) },
+    SubColorOpt { id: "navy", name_en: "Navy", name_sr: "Tamnoplava", rgb: (13, 24, 46) },
+    SubColorOpt { id: "white", name_en: "White", name_sr: "Bela", rgb: (255, 255, 255) },
+    SubColorOpt { id: "amber", name_en: "Dark amber", name_sr: "Tamnožuta", rgb: (61, 50, 8) },
+    SubColorOpt { id: "green", name_en: "Dark green", name_sr: "Tamnozelena", rgb: (13, 43, 29) },
+];
+
+pub const SUB_EDGES: [SubEdgeOpt; 5] = [
+    SubEdgeOpt { id: "none", code: 0, name_en: "None", name_sr: "Bez ivice" },
+    SubEdgeOpt { id: "raised", code: 1, name_en: "Raised", name_sr: "Izdignuto" },
+    SubEdgeOpt { id: "depressed", code: 2, name_en: "Depressed", name_sr: "Uvučeno" },
+    SubEdgeOpt { id: "uniform", code: 3, name_en: "Uniform", name_sr: "Okvir" },
+    SubEdgeOpt { id: "drop_shadow", code: 4, name_en: "Drop Shadow", name_sr: "Senka" },
+];
+
+pub const SUB_OPACITIES: [u8; 4] = [100, 75, 50, 25];
+pub const SUB_BG_OPACITIES: [u8; 5] = [0, 25, 50, 75, 100];
+
+pub fn sub_opacity_label(pct: u8) -> String {
+    format!("{pct}%")
+}
+
+pub fn sub_bg_opacity_label(pct: u8) -> String {
+    if pct == 0 {
+        crate::i18n::tr("0% (Off)", "0% (Isključeno)").into()
+    } else {
+        format!("{pct}%")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubStyle {
+    pub size_idx: usize,
+    pub font_color_idx: usize,
+    pub font_opacity: u8,
+    pub edge_idx: usize,
+    pub edge_color_idx: usize,
+    pub bg_color_idx: usize,
+    pub bg_opacity: u8,
+}
+
+impl SubStyle {
+    pub const DEFAULT: SubStyle = SubStyle {
+        size_idx: 2,
+        font_color_idx: 0,
+        font_opacity: 100,
+        edge_idx: 3, // Uniform
+        edge_color_idx: 0,
+        bg_color_idx: 0,
+        bg_opacity: 0,
+    };
+
+    pub fn font_color(&self) -> SubColorOpt {
+        SUB_FONT_COLORS[self.font_color_idx.min(SUB_FONT_COLORS.len() - 1)]
+    }
+
+    pub fn edge(&self) -> SubEdgeOpt {
+        SUB_EDGES[self.edge_idx.min(SUB_EDGES.len() - 1)]
+    }
+
+    pub fn edge_color(&self) -> SubColorOpt {
+        SUB_EDGE_COLORS[self.edge_color_idx.min(SUB_EDGE_COLORS.len() - 1)]
+    }
+
+    pub fn bg_color(&self) -> SubColorOpt {
+        SUB_BG_COLORS[self.bg_color_idx.min(SUB_BG_COLORS.len() - 1)]
+    }
+
+    pub fn size_px(&self) -> f32 {
+        SUB_SIZES[self.size_idx.min(SUB_SIZES.len() - 1)]
+    }
+
+    pub fn is_default_visual(&self) -> bool {
+        self.font_color_idx == Self::DEFAULT.font_color_idx
+            && self.font_opacity == Self::DEFAULT.font_opacity
+            && self.edge_idx == Self::DEFAULT.edge_idx
+            && self.edge_color_idx == Self::DEFAULT.edge_color_idx
+            && self.bg_opacity == Self::DEFAULT.bg_opacity
+    }
+
+    /// Kratak opis stila za red u Podešavanjima i meniju plejera.
+    pub fn summary(&self) -> String {
+        let size_names = sub_size_names();
+        let size = size_names[self.size_idx.min(size_names.len() - 1)];
+        let color = self.font_color().label();
+        let edge = self.edge().label();
+        if self.bg_opacity > 0 {
+            let bg_short = crate::i18n::tr("BG", "Poz.");
+            format!("{size} · {color} · {edge} · {bg_short} {}%", self.bg_opacity)
+        } else {
+            format!("{size} · {color} · {edge}")
+        }
+    }
+}
+
 pub const INTRO_OFF: i64 = 0;
 pub const INTRO_BUTTON: i64 = 1;
 pub const INTRO_AUTO: i64 = 2;
@@ -140,6 +295,82 @@ impl Prefs {
     }
     pub fn sub_size_px(&self) -> f32 {
         SUB_SIZES[self.sub_size()]
+    }
+
+    pub fn sub_color_idx(&self) -> usize {
+        let id = self.get_str("sub_color", "white");
+        SUB_FONT_COLORS.iter().position(|c| c.id == id).unwrap_or(0)
+    }
+    pub fn set_sub_color_idx(&self, idx: usize) {
+        let opt = SUB_FONT_COLORS[idx.min(SUB_FONT_COLORS.len() - 1)];
+        self.set("sub_color", Value::from(opt.id));
+    }
+
+    pub fn sub_opacity(&self) -> u8 {
+        let v = self.get_int("sub_opacity", 100).clamp(25, 100) as u8;
+        SUB_OPACITIES.iter().copied().min_by_key(|x| x.abs_diff(v)).unwrap_or(100)
+    }
+    pub fn set_sub_opacity(&self, pct: u8) {
+        let clean = SUB_OPACITIES.iter().copied().min_by_key(|x| x.abs_diff(pct)).unwrap_or(100);
+        self.set("sub_opacity", Value::from(clean));
+    }
+
+    pub fn sub_edge_idx(&self) -> usize {
+        let id = self.get_str("sub_edge", "uniform");
+        SUB_EDGES.iter().position(|e| e.id == id).unwrap_or(SubStyle::DEFAULT.edge_idx)
+    }
+    pub fn set_sub_edge_idx(&self, idx: usize) {
+        let opt = SUB_EDGES[idx.min(SUB_EDGES.len() - 1)];
+        self.set("sub_edge", Value::from(opt.id));
+    }
+
+    pub fn sub_edge_color_idx(&self) -> usize {
+        let id = self.get_str("sub_edge_color", "black");
+        SUB_EDGE_COLORS.iter().position(|c| c.id == id).unwrap_or(0)
+    }
+    pub fn set_sub_edge_color_idx(&self, idx: usize) {
+        let opt = SUB_EDGE_COLORS[idx.min(SUB_EDGE_COLORS.len() - 1)];
+        self.set("sub_edge_color", Value::from(opt.id));
+    }
+
+    pub fn sub_bg_color_idx(&self) -> usize {
+        let id = self.get_str("sub_bg_color", "black");
+        SUB_BG_COLORS.iter().position(|c| c.id == id).unwrap_or(0)
+    }
+    pub fn set_sub_bg_color_idx(&self, idx: usize) {
+        let opt = SUB_BG_COLORS[idx.min(SUB_BG_COLORS.len() - 1)];
+        self.set("sub_bg_color", Value::from(opt.id));
+    }
+
+    pub fn sub_bg_opacity(&self) -> u8 {
+        let v = self.get_int("sub_bg_opacity", 0).clamp(0, 100) as u8;
+        SUB_BG_OPACITIES.iter().copied().min_by_key(|x| x.abs_diff(v)).unwrap_or(0)
+    }
+    pub fn set_sub_bg_opacity(&self, pct: u8) {
+        let clean = SUB_BG_OPACITIES.iter().copied().min_by_key(|x| x.abs_diff(pct)).unwrap_or(0);
+        self.set("sub_bg_opacity", Value::from(clean));
+    }
+
+    pub fn sub_style(&self) -> SubStyle {
+        SubStyle {
+            size_idx: self.sub_size(),
+            font_color_idx: self.sub_color_idx(),
+            font_opacity: self.sub_opacity(),
+            edge_idx: self.sub_edge_idx(),
+            edge_color_idx: self.sub_edge_color_idx(),
+            bg_color_idx: self.sub_bg_color_idx(),
+            bg_opacity: self.sub_bg_opacity(),
+        }
+    }
+
+    pub fn reset_sub_style(&self) {
+        self.set_sub_size(SubStyle::DEFAULT.size_idx);
+        self.set_sub_color_idx(SubStyle::DEFAULT.font_color_idx);
+        self.set_sub_opacity(SubStyle::DEFAULT.font_opacity);
+        self.set_sub_edge_idx(SubStyle::DEFAULT.edge_idx);
+        self.set_sub_edge_color_idx(SubStyle::DEFAULT.edge_color_idx);
+        self.set_sub_bg_color_idx(SubStyle::DEFAULT.bg_color_idx);
+        self.set_sub_bg_opacity(SubStyle::DEFAULT.bg_opacity);
     }
 
     /// URL Stremio streaming servera (npr. http://192.168.1.10:11470) za torrent izvore.
@@ -401,4 +632,45 @@ pub fn total_ram_bytes() -> u64 {
             0
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sub_style_defaults_persist_and_reset() {
+        let dir = std::env::temp_dir().join(format!("lumo-prefs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.json");
+        let p = Prefs::open_at(path.clone());
+        assert_eq!(p.sub_style(), SubStyle::DEFAULT);
+        assert!(p.sub_style().is_default_visual());
+
+        p.set_sub_size(4);
+        p.set_sub_color_idx(1); // soft_yellow
+        p.set_sub_opacity(75);
+        p.set_sub_edge_idx(1); // raised
+        p.set_sub_edge_color_idx(3); // navy
+        p.set_sub_bg_color_idx(2); // navy
+        p.set_sub_bg_opacity(50);
+
+        let p2 = Prefs::open_at(path);
+        let st = p2.sub_style();
+        assert_eq!(st.size_idx, 4);
+        assert_eq!(st.font_color().id, "soft_yellow");
+        assert_eq!(st.font_opacity, 75);
+        assert_eq!(st.edge().id, "raised");
+        assert_eq!(st.edge_color().id, "navy");
+        assert_eq!(st.bg_color().id, "navy");
+        assert_eq!(st.bg_opacity, 50);
+        assert!(!st.is_default_visual());
+        assert_eq!(st.font_color().mpv_hex(100), "#FFF3F378");
+        assert_eq!(st.bg_color().mpv_hex(50), "#800D182E");
+
+        p2.reset_sub_style();
+        assert_eq!(p2.sub_style(), SubStyle::DEFAULT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -12,6 +12,7 @@ export global Dialog {
     in property <string> title;
     in property <string> message;
     in property <[string]> options;
+    in property <[color]> option-colors;
     in property <int> selected: -1;
     in property <[bool]> checked;
     in property <[string]> buttons;
@@ -41,6 +42,8 @@ component OptionRow inherits Rectangle {
     in property <bool> current;
     in property <int> mark; // 0 ništa, 1 radio, 2 kućica
     in property <bool> on;
+    in property <bool> has-swatch;
+    in property <color> swatch;
     callback clicked();
     callback hovered();
     out property <bool> lit: current || ta.has-hover;
@@ -82,6 +85,15 @@ component OptionRow inherits Rectangle {
                 path: Icons.check;
                 color: Theme.accent-ink;
             }
+        }
+        if root.has-swatch: Rectangle {
+            y: (root.height - self.height) / 2;
+            width: Theme.dp(18);
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.swatch;
+            border-width: 1.5px;
+            border-color: root.on ? Theme.accent : #FFFFFF55;
         }
         label := Text {
             text: root.text;
@@ -304,6 +316,8 @@ export component DialogView inherits FocusScope {
                         current: Dialog.zone == 0 && Dialog.index == i;
                         mark: Dialog.kind == 2 ? 2 : (Dialog.radio ? 1 : 0);
                         on: Dialog.kind == 2 ? (i < Dialog.checked.length && Dialog.checked[i]) : i == Dialog.selected;
+                        has-swatch: i < Dialog.option-colors.length;
+                        swatch: i < Dialog.option-colors.length ? Dialog.option-colors[i] : transparent;
                         clicked => { Dialog.pick(i); }
                         hovered => { Dialog.hover-option(i); }
                     }

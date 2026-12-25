@@ -6,10 +6,13 @@ use crate::app::{app, App, KeyIn, K};
 use crate::ui::detail::episode_item;
 use crate::ui::playback::Ctx;
 use crate::ui::{format_time, season_label};
-use crate::{Episode, MainWindow, Page, PlayerState, Span as SSpan, SubLine};
+use crate::{Episode, MainWindow, Page, PlayerState, Span as SSpan, SubLine, SubStyleChoice, SubStyleData, SubStyleRow};
 use lumo_core::addon::{Meta, Stream, Video};
-use lumo_core::prefs::SUB_SIZES;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use lumo_core::i18n::tr;
+use lumo_core::prefs::{
+    sub_bg_opacity_label, sub_opacity_label, sub_size_names, SubColorOpt, SubStyle, SUB_BG_COLORS, SUB_BG_OPACITIES, SUB_EDGES, SUB_EDGE_COLORS, SUB_FONT_COLORS, SUB_OPACITIES, SUB_SIZES,
+};
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -77,12 +80,13 @@ pub fn push(p: &Player) {
     g.set_muted(p.muted);
     g.set_external_mode(p.external_mode);
     g.set_controls_visible(p.controls_visible);
-    let hidden = p.active && !p.controls_visible && !p.episodes_open;
+    let hidden = p.active && !p.controls_visible && !p.episodes_open && !p.sub_style_open;
     g.set_cursor_hidden(hidden);
     set_cursor_visible(&ui, !hidden);
     g.set_fullscreen(ui.window().is_fullscreen());
     g.set_focus(p.focus.code());
     g.set_episodes_open(p.episodes_open);
+    g.set_sub_style_open(p.sub_style_open);
 }
 
 pub fn push_position(p: &Player) {
@@ -145,9 +149,59 @@ fn parse_color(c: &str) -> Option<slint::Color> {
     Some(slint::Color::from_rgb_u8(rgb.0, rgb.1, rgb.2))
 }
 
+pub fn color_of(c: SubColorOpt, opacity_pct: u8) -> Color {
+    let a = SubColorOpt::alpha_byte(opacity_pct);
+    Color::from_argb_u8(a, c.rgb.0, c.rgb.1, c.rgb.2)
+}
+
+/// Pretvara korisnički stil titlova u podatke za Slint `SubRow` (plejer i pregled uživo u podešavanjima).
+pub fn slint_sub_style(st: SubStyle) -> SubStyleData {
+    let font_op = st.font_opacity;
+    let hi_pct = ((font_op as u16 * 42) / 100) as u8;
+    let sh_pct = ((font_op as u16 * 78) / 100) as u8;
+    let edge = st.edge();
+    let edge_c = st.edge_color();
+    SubStyleData {
+        size_factor: st.size_px() * 2.0 / 1080.0,
+        font_color: color_of(st.font_color(), font_op),
+        edge_style: edge.code,
+        edge_color: color_of(edge_c, font_op),
+        edge_highlight: Color::from_argb_u8(SubColorOpt::alpha_byte(hi_pct), 255, 255, 255),
+        edge_shadow: color_of(edge_c, sh_pct),
+        bg_color: color_of(st.bg_color(), st.bg_opacity),
+        has_bg: st.bg_opacity > 0,
+    }
+}
+
+/// Dva reda primera titla za pregled uživo (Settings + plejer dok nema aktivne replike).
+pub fn preview_sub_lines() -> ModelRc<SubLine> {
+    let lines = [
+        tr("This is how your subtitles will look.", "Ovako će izgledati tvoji titlovi."),
+        tr("Adjust color, edge and background freely.", "Podesi boju, ivicu i pozadinu po želji."),
+    ];
+    let items: Vec<SubLine> = lines
+        .iter()
+        .map(|txt| SubLine {
+            spans: ModelRc::new(VecModel::from(vec![SSpan {
+                text: (*txt).into(),
+                bold: false,
+                italic: false,
+                underline: false,
+                color: Color::from_rgb_u8(255, 255, 255),
+                has_color: false,
+            }])),
+            plain: (*txt).into(),
+            single: true,
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
 pub fn push_subs(p: &Player) {
     let Some(ui) = ui_of(p) else { return };
     let g = ui.global::<PlayerState>();
+    let st = p.core.prefs.sub_style();
+    let font_alpha = SubColorOpt::alpha_byte(st.font_opacity);
     let lines: Vec<SubLine> = p
         .sub_lines
         .iter()
@@ -168,13 +222,16 @@ pub fn push_subs(p: &Player) {
             let items: Vec<SSpan> = spans
                 .iter()
                 .map(|s| {
-                    let c = s.color.as_deref().and_then(parse_color);
+                    let c = s.color.as_deref().and_then(parse_color).map(|col| {
+                        let a = ((col.alpha() as u16 * font_alpha as u16) / 255) as u8;
+                        Color::from_argb_u8(a, col.red(), col.green(), col.blue())
+                    });
                     SSpan {
                         text: s.text.as_str().into(),
                         bold: s.bold,
                         italic: s.italic,
                         underline: s.underline,
-                        color: c.unwrap_or(slint::Color::from_rgb_u8(255, 255, 255)),
+                        color: c.unwrap_or_else(|| color_of(st.font_color(), st.font_opacity)),
                         has_color: c.is_some(),
                     }
                 })
@@ -184,8 +241,328 @@ pub fn push_subs(p: &Player) {
         .filter(|l| !l.plain.is_empty())
         .collect();
     g.set_sub_lines(ModelRc::new(VecModel::from(lines)));
-    let size = SUB_SIZES[p.core.prefs.sub_size().min(SUB_SIZES.len() - 1)];
-    g.set_sub_size_factor(size * 2.0 / 1080.0);
+    g.set_sub_preview_lines(preview_sub_lines());
+    g.set_sub_size_factor(st.size_px() * 2.0 / 1080.0);
+    g.set_sub_style(slint_sub_style(st));
+}
+
+// --- panel za stilizovanje titlova u plejeru -----------------------------------------------------
+
+const STYLE_KEYS: [&str; 7] = ["fontColor", "fontOpacity", "fontSize", "edge", "edgeColor", "bgColor", "bgOpacity"];
+
+fn style_submenu_title(key: &str) -> &'static str {
+    match key {
+        "fontColor" => tr("Font Color", "Boja teksta"),
+        "fontOpacity" => tr("Font Opacity", "Providnost teksta"),
+        "fontSize" => tr("Font Size", "Veličina teksta"),
+        "edge" => tr("Character Edge", "Ivica slova"),
+        "edgeColor" => tr("Edge Color", "Boja ivice"),
+        "bgColor" => tr("Background Color", "Boja pozadine"),
+        "bgOpacity" => tr("Background Opacity", "Providnost pozadine"),
+        _ => "",
+    }
+}
+
+fn style_rows(st: SubStyle) -> Vec<SubStyleRow> {
+    let sizes = sub_size_names();
+    let fc = st.font_color();
+    let ec = st.edge_color();
+    let bc = st.bg_color();
+    let no_edge = st.edge().code == 0;
+    let no_bg = st.bg_opacity == 0;
+    vec![
+        SubStyleRow {
+            key: "fontColor".into(),
+            label: tr("Font Color", "Boja teksta").into(),
+            value: fc.label().into(),
+            swatch: color_of(fc, 100),
+            has_swatch: true,
+            dimmed: false,
+        },
+        SubStyleRow {
+            key: "fontOpacity".into(),
+            label: tr("Font Opacity", "Providnost teksta").into(),
+            value: sub_opacity_label(st.font_opacity).into(),
+            swatch: Color::default(),
+            has_swatch: false,
+            dimmed: false,
+        },
+        SubStyleRow {
+            key: "fontSize".into(),
+            label: tr("Font Size", "Veličina teksta").into(),
+            value: sizes[st.size_idx.min(sizes.len() - 1)].into(),
+            swatch: Color::default(),
+            has_swatch: false,
+            dimmed: false,
+        },
+        SubStyleRow {
+            key: "edge".into(),
+            label: tr("Character Edge", "Ivica slova").into(),
+            value: st.edge().label().into(),
+            swatch: Color::default(),
+            has_swatch: false,
+            dimmed: false,
+        },
+        SubStyleRow {
+            key: "edgeColor".into(),
+            label: tr("Edge Color", "Boja ivice").into(),
+            value: ec.label().into(),
+            swatch: color_of(ec, 100),
+            has_swatch: true,
+            dimmed: no_edge,
+        },
+        SubStyleRow {
+            key: "bgColor".into(),
+            label: tr("Background Color", "Boja pozadine").into(),
+            value: bc.label().into(),
+            swatch: color_of(bc, 100),
+            has_swatch: true,
+            dimmed: no_bg,
+        },
+        SubStyleRow {
+            key: "bgOpacity".into(),
+            label: tr("Background Opacity", "Providnost pozadine").into(),
+            value: sub_bg_opacity_label(st.bg_opacity).into(),
+            swatch: Color::default(),
+            has_swatch: false,
+            dimmed: false,
+        },
+    ]
+}
+
+fn style_choices(st: SubStyle, key: &str) -> (Vec<SubStyleChoice>, usize) {
+    match key {
+        "fontColor" => (
+            SUB_FONT_COLORS
+                .iter()
+                .enumerate()
+                .map(|(i, c)| SubStyleChoice { label: c.label().into(), swatch: color_of(*c, 100), has_swatch: true, selected: i == st.font_color_idx })
+                .collect(),
+            st.font_color_idx,
+        ),
+        "fontOpacity" => {
+            let sel = SUB_OPACITIES.iter().position(|x| *x == st.font_opacity).unwrap_or(0);
+            (
+                SUB_OPACITIES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, o)| SubStyleChoice { label: sub_opacity_label(*o).into(), swatch: Color::default(), has_swatch: false, selected: i == sel })
+                    .collect(),
+                sel,
+            )
+        }
+        "fontSize" => {
+            let names = sub_size_names();
+            (
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| SubStyleChoice { label: (*n).into(), swatch: Color::default(), has_swatch: false, selected: i == st.size_idx })
+                    .collect(),
+                st.size_idx,
+            )
+        }
+        "edge" => (
+            SUB_EDGES
+                .iter()
+                .enumerate()
+                .map(|(i, e)| SubStyleChoice { label: e.label().into(), swatch: Color::default(), has_swatch: false, selected: i == st.edge_idx })
+                .collect(),
+            st.edge_idx,
+        ),
+        "edgeColor" => (
+            SUB_EDGE_COLORS
+                .iter()
+                .enumerate()
+                .map(|(i, c)| SubStyleChoice { label: c.label().into(), swatch: color_of(*c, 100), has_swatch: true, selected: i == st.edge_color_idx })
+                .collect(),
+            st.edge_color_idx,
+        ),
+        "bgColor" => (
+            SUB_BG_COLORS
+                .iter()
+                .enumerate()
+                .map(|(i, c)| SubStyleChoice { label: c.label().into(), swatch: color_of(*c, 100), has_swatch: true, selected: i == st.bg_color_idx })
+                .collect(),
+            st.bg_color_idx,
+        ),
+        "bgOpacity" => {
+            let sel = SUB_BG_OPACITIES.iter().position(|x| *x == st.bg_opacity).unwrap_or(0);
+            (
+                SUB_BG_OPACITIES
+                    .iter()
+                    .enumerate()
+                    .map(|(i, o)| SubStyleChoice { label: sub_bg_opacity_label(*o).into(), swatch: Color::default(), has_swatch: false, selected: i == sel })
+                    .collect(),
+                sel,
+            )
+        }
+        _ => (vec![], 0),
+    }
+}
+
+pub fn push_sub_style(p: &Player) {
+    let Some(ui) = ui_of(p) else { return };
+    let g = ui.global::<PlayerState>();
+    let st = p.core.prefs.sub_style();
+    g.set_sub_style_open(p.sub_style_open);
+    g.set_sub_style_rows(ModelRc::new(VecModel::from(style_rows(st))));
+    if let Some(sub) = p.sub_style_sub {
+        let (choices, _) = style_choices(st, sub);
+        g.set_sub_style_submenu(style_submenu_title(sub).into());
+        g.set_sub_style_choices(ModelRc::new(VecModel::from(choices)));
+    } else {
+        g.set_sub_style_submenu("".into());
+        g.set_sub_style_choices(ModelRc::new(VecModel::<SubStyleChoice>::default()));
+    }
+    g.set_sub_style_focus(p.sub_style_focus);
+}
+
+pub fn open_sub_style(p: &mut Player) {
+    hide_controls(p);
+    p.sub_style_open = true;
+    p.sub_style_sub = None;
+    p.sub_style_focus = 0;
+    p.check_intro();
+    push(p);
+    push_subs(p);
+    push_sub_style(p);
+}
+
+pub fn close_sub_style(p: &mut Player, show_after: bool) {
+    if !p.sub_style_open {
+        return;
+    }
+    p.sub_style_open = false;
+    p.sub_style_sub = None;
+    p.sub_style_focus = 0;
+    p.check_intro();
+    if show_after {
+        show_controls(p);
+        p.focus = Focus::Act(0);
+    } else {
+        p.focus = Focus::Page;
+    }
+    push(p);
+    push_sub_style(p);
+}
+
+fn sub_style_open_row(p: &mut Player, idx: usize) {
+    let Some(&key) = STYLE_KEYS.get(idx) else { return };
+    let (_, sel) = style_choices(p.core.prefs.sub_style(), key);
+    p.sub_style_sub = Some(key);
+    p.sub_style_focus = sel as i32;
+    push_sub_style(p);
+}
+
+fn sub_style_back(p: &mut Player) {
+    if let Some(key) = p.sub_style_sub.take() {
+        p.sub_style_focus = STYLE_KEYS.iter().position(|k| *k == key).unwrap_or(0) as i32;
+        push_sub_style(p);
+    } else {
+        close_sub_style(p, true);
+    }
+}
+
+fn sub_style_apply(p: &mut Player, key: &str, idx: usize) {
+    let prefs = &p.core.prefs;
+    match key {
+        "fontColor" => prefs.set_sub_color_idx(idx),
+        "fontOpacity" => {
+            if let Some(&v) = SUB_OPACITIES.get(idx) {
+                prefs.set_sub_opacity(v);
+            }
+        }
+        "fontSize" => prefs.set_sub_size(idx.min(SUB_SIZES.len() - 1)),
+        "edge" => prefs.set_sub_edge_idx(idx),
+        "edgeColor" => prefs.set_sub_edge_color_idx(idx),
+        "bgColor" => prefs.set_sub_bg_color_idx(idx),
+        "bgOpacity" => {
+            if let Some(&v) = SUB_BG_OPACITIES.get(idx) {
+                prefs.set_sub_bg_opacity(v);
+            }
+        }
+        _ => return,
+    }
+    p.refresh_sub_style();
+}
+
+fn sub_style_cycle(p: &mut Player, idx: usize, dir: i32) {
+    let Some(&key) = STYLE_KEYS.get(idx) else { return };
+    let (choices, cur) = style_choices(p.core.prefs.sub_style(), key);
+    if choices.is_empty() {
+        return;
+    }
+    let n = choices.len() as i32;
+    let next = (cur as i32 + dir).rem_euclid(n) as usize;
+    sub_style_apply(p, key, next);
+}
+
+fn sub_style_pick(p: &mut Player, idx: usize) {
+    let Some(key) = p.sub_style_sub else { return };
+    p.sub_style_focus = idx as i32;
+    sub_style_apply(p, key, idx);
+}
+
+fn sub_style_reset(p: &mut Player) {
+    p.core.prefs.reset_sub_style();
+    p.refresh_sub_style();
+    p.show_hint(tr("Subtitle style reset to defaults", "Izgled titlova vraćen na podrazumevano"), 2_200, false);
+}
+
+fn key_sub_style(p: &mut Player, k: &KeyIn) -> bool {
+    if matches!(k.k, K::Back | K::Backspace) {
+        sub_style_back(p);
+        return true;
+    }
+    if let Some(sub) = p.sub_style_sub {
+        let n = style_choices(p.core.prefs.sub_style(), sub).0.len() as i32;
+        match k.k {
+            K::Up => p.sub_style_focus = (p.sub_style_focus - 1).max(0),
+            K::Down => p.sub_style_focus = (p.sub_style_focus + 1).min((n - 1).max(0)),
+            K::Left => {
+                sub_style_back(p);
+                return true;
+            }
+            K::Ok | K::Space => {
+                let idx = p.sub_style_focus.max(0) as usize;
+                sub_style_pick(p, idx);
+                return true;
+            }
+            _ => return true,
+        }
+        push_sub_style(p);
+        return true;
+    }
+    let max_idx = STYLE_KEYS.len() as i32; // poslednja stavka je Reset dugme
+    match k.k {
+        K::Up => p.sub_style_focus = (p.sub_style_focus - 1).max(0),
+        K::Down => p.sub_style_focus = (p.sub_style_focus + 1).min(max_idx),
+        K::Left => {
+            if p.sub_style_focus >= 0 && (p.sub_style_focus as usize) < STYLE_KEYS.len() {
+                sub_style_cycle(p, p.sub_style_focus as usize, -1);
+                return true;
+            }
+        }
+        K::Right => {
+            if p.sub_style_focus >= 0 && (p.sub_style_focus as usize) < STYLE_KEYS.len() {
+                sub_style_cycle(p, p.sub_style_focus as usize, 1);
+                return true;
+            }
+        }
+        K::Ok | K::Space => {
+            let f = p.sub_style_focus.max(0) as usize;
+            if f < STYLE_KEYS.len() {
+                sub_style_open_row(p, f);
+            } else {
+                sub_style_reset(p);
+            }
+            return true;
+        }
+        _ => return true,
+    }
+    push_sub_style(p);
+    true
 }
 
 fn push_episodes(ui: &MainWindow) {
@@ -631,6 +1008,9 @@ fn control_key(p: &mut Player, k: &KeyIn) -> Option<()> {
 pub fn key(a: &App, k: KeyIn) -> bool {
     let _ = a;
     with_player(|p| {
+        if p.sub_style_open {
+            return key_sub_style(p, &k);
+        }
         if p.episodes_open {
             return key_episodes(p, &k);
         }
@@ -763,8 +1143,12 @@ pub fn release(a: &App, text: &str) {
     }
 }
 
-/// Nazad: lista epizoda -> kontrole -> izlaz.
+/// Nazad: izgled titlova -> lista epizoda -> kontrole -> izlaz.
 fn handle_back(p: &mut Player) -> bool {
+    if p.sub_style_open {
+        sub_style_back(p);
+        return true;
+    }
     if p.episodes_open {
         close_episodes(p, true);
         return true;
@@ -794,7 +1178,7 @@ pub fn pointer_moved(x: f32, y: f32) {
     if let Some(a) = crate::app::try_app() {
         if a.top() == Page::Player {
             if let Ok(mut p) = a.player.try_borrow_mut() {
-                if p.active && !p.episodes_open {
+                if p.active && !p.episodes_open && !p.sub_style_open {
                     show_controls(&mut p);
                 }
             }
@@ -814,6 +1198,7 @@ pub fn open(a: &App, ctx: Ctx, stream: Stream, external_after_prepare: bool) {
         push(p);
         push_position(p);
         push_subs(p);
+        push_sub_style(p);
         push_intro(p);
         push_hint(p);
     });
@@ -920,6 +1305,11 @@ pub fn bind(ui: &MainWindow) {
             show_season(s, None);
         }
     });
+    g.on_close_sub_style(|| with_player(|p| close_sub_style(p, false)));
+    g.on_sub_style_back(|| with_player(sub_style_back));
+    g.on_sub_style_open_row(|i| with_player(|p| sub_style_open_row(p, i.max(0) as usize)));
+    g.on_sub_style_pick(|i| with_player(|p| sub_style_pick(p, i.max(0) as usize)));
+    g.on_sub_style_reset(|| with_player(sub_style_reset));
     g.on_sub_lift(|f| with_player(|p| p.set_sub_lift(f as f64)));
     g.on_format_time(|ms| format_time(ms as i64).into());
     let _ = Model::row_count(&VecModel::<i32>::default());

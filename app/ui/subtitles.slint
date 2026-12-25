@@ -1,0 +1,528 @@
+// Zajedničko crtanje titlova (plejer + pregled uživo u podešavanjima) i panel za stilizovanje titlova u plejeru.
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { Icons } from "icons.slint";
+import { Icon } from "widgets.slint";
+import { SubLine, SubStyleData, SubStyleRow, SubStyleChoice } from "structs.slint";
+
+// Red titla: podržava boju, providnost, svih 5 stilova ivica (None / Raised / Depressed / Uniform / Drop Shadow)
+// i opcionu pozadinu tesno prilagođenu širini teksta.
+export component SubRow inherits VerticalLayout {
+    in property <SubLine> line;
+    in property <length> size;
+    in property <SubStyleData> style;
+
+    property <length> outline: max(1.5px, root.size * 0.09);
+    property <length> sh-d: max(1.2px, root.size * 0.065);
+    property <length> pad-x: root.style.has-bg ? max(Theme.dp(10), root.size * 0.36) : Theme.dp(4);
+    property <length> pad-y: root.style.has-bg ? max(Theme.dp(3), root.size * 0.12) : 0px;
+    property <string> s-text: root.line.spans.length > 0 ? root.line.spans[0].text : root.line.plain;
+    property <color> s-color: root.line.spans.length > 0 && root.line.spans[0].has-color ? root.line.spans[0].color : root.style.font-color;
+    property <int> s-weight: root.line.spans.length > 0 && root.line.spans[0].bold ? 700 : 500;
+    property <bool> s-italic: root.line.spans.length > 0 && root.line.spans[0].italic;
+
+    if root.line.single: Rectangle {
+        height: single-box.height;
+
+        single-box := Rectangle {
+            measure := Text {
+                visible: false;
+                text: root.s-text;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+            }
+            property <length> text-w: min(max(1px, parent.width - root.pad-x * 2), measure.preferred-width + Theme.dp(4));
+            width: self.text-w + root.pad-x * 2;
+            height: fg.preferred-height + root.pad-y * 2;
+            x: (parent.width - self.width) / 2;
+            y: 0;
+            border-radius: Theme.dp(6);
+            background: root.style.has-bg ? root.style.bg-color : transparent;
+
+            // 1 = Raised: svetli rub gore-levo + duboka ivica dole-desno
+            if root.style.edge-style == 1: Text {
+                x: root.pad-x - root.sh-d * 0.45;
+                y: root.pad-y - root.sh-d * 0.45;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-highlight;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if root.style.edge-style == 1: Text {
+                x: root.pad-x + root.sh-d * 1.15;
+                y: root.pad-y + root.sh-d * 1.15;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-shadow;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if root.style.edge-style == 1: Text {
+                x: root.pad-x + root.sh-d * 0.6;
+                y: root.pad-y + root.sh-d * 0.6;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-color;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            // 2 = Depressed: tamna ivica gore-levo + svetli rub dole-desno
+            if root.style.edge-style == 2: Text {
+                x: root.pad-x + root.sh-d * 0.55;
+                y: root.pad-y + root.sh-d * 0.55;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-highlight;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if root.style.edge-style == 2: Text {
+                x: root.pad-x - root.sh-d * 1.1;
+                y: root.pad-y - root.sh-d * 1.1;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-shadow;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if root.style.edge-style == 2: Text {
+                x: root.pad-x - root.sh-d * 0.55;
+                y: root.pad-y - root.sh-d * 0.55;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-color;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            // 4 = Drop Shadow: meka slojevita senka dole-desno
+            if root.style.edge-style == 4: Text {
+                x: root.pad-x + root.sh-d * 1.5;
+                y: root.pad-y + root.sh-d * 1.7;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-shadow;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            if root.style.edge-style == 4: Text {
+                x: root.pad-x + root.sh-d * 0.85;
+                y: root.pad-y + root.sh-d * 1.0;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.style.edge-color;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            // Glavni tekst (3 = Uniform okvir)
+            fg := Text {
+                x: root.pad-x;
+                y: root.pad-y;
+                width: single-box.text-w;
+                text: root.s-text;
+                color: root.s-color;
+                font-size: root.size;
+                font-weight: root.s-weight;
+                font-italic: root.s-italic;
+                stroke: root.style.edge-style == 3 ? root.style.edge-color : transparent;
+                stroke-width: root.style.edge-style == 3 ? root.outline : 0px;
+                stroke-style: outside;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    if !root.line.single: Rectangle {
+        height: multi-box.height;
+
+        multi-box := Rectangle {
+            width: min(parent.width, spans-fg.preferred-width + root.pad-x * 2);
+            height: spans-fg.preferred-height + root.pad-y * 2;
+            x: (parent.width - self.width) / 2;
+            y: 0;
+            border-radius: Theme.dp(6);
+            background: root.style.has-bg ? root.style.bg-color : transparent;
+
+            if root.style.edge-style == 1 || root.style.edge-style == 4: HorizontalLayout {
+                x: root.pad-x + (root.style.edge-style == 4 ? root.sh-d * 1.0 : root.sh-d * 0.7);
+                y: root.pad-y + (root.style.edge-style == 4 ? root.sh-d * 1.15 : root.sh-d * 0.7);
+                width: spans-fg.preferred-width;
+                alignment: center;
+                for s in root.line.spans: Text {
+                    text: s.text;
+                    color: root.style.edge-color;
+                    font-size: root.size;
+                    font-weight: s.bold ? 700 : 500;
+                    font-italic: s.italic;
+                }
+            }
+            if root.style.edge-style == 2: HorizontalLayout {
+                x: root.pad-x - root.sh-d * 0.7;
+                y: root.pad-y - root.sh-d * 0.7;
+                width: spans-fg.preferred-width;
+                alignment: center;
+                for s in root.line.spans: Text {
+                    text: s.text;
+                    color: root.style.edge-color;
+                    font-size: root.size;
+                    font-weight: s.bold ? 700 : 500;
+                    font-italic: s.italic;
+                }
+            }
+            spans-fg := HorizontalLayout {
+                x: root.pad-x;
+                y: root.pad-y;
+                width: self.preferred-width;
+                alignment: center;
+                for s in root.line.spans: Text {
+                    text: s.text;
+                    color: s.has-color ? s.color : root.style.font-color;
+                    font-size: root.size;
+                    font-weight: s.bold ? 700 : 500;
+                    font-italic: s.italic;
+                    stroke: root.style.edge-style == 3 ? root.style.edge-color : transparent;
+                    stroke-width: root.style.edge-style == 3 ? root.outline : 0px;
+                    stroke-style: outside;
+                }
+            }
+        }
+    }
+}
+
+// Lebdeći panel za podešavanje izgleda titlova direktno u plejeru (glavna lista + podmeniji).
+export component SubStylePanel inherits Rectangle {
+    in property <string> submenu-title;
+    in property <SubStyleData> style;
+    in property <[SubStyleRow]> rows;
+    in property <[SubStyleChoice]> choices;
+    in property <int> focus-index;
+    in property <length> max-h;
+    callback close();
+    callback go-back();
+    callback open-row(int);
+    callback pick-choice(int);
+    callback reset();
+
+    property <bool> in-sub: root.submenu-title != "";
+
+    height: min(root.max-h, col.preferred-height);
+    border-radius: Theme.dp(16);
+    background: #101522F2;
+    border-width: 1px;
+    border-color: #FFFFFF22;
+    clip: true;
+
+    // klikovi unutar panela ostaju u panelu
+    TouchArea {
+        scroll-event(e) => { return EventResult.accept; }
+    }
+
+    col := VerticalLayout {
+        padding-top: Theme.dp(10);
+        padding-bottom: Theme.dp(10);
+        spacing: Theme.dp(4);
+
+        // Zaglavlje: ikona ili strelica nazad + naslov + X
+        header := Rectangle {
+            height: Theme.dp(42);
+            HorizontalLayout {
+                padding-left: Theme.dp(12);
+                padding-right: Theme.dp(12);
+                spacing: Theme.dp(8);
+
+                if root.in-sub: Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: Theme.dp(34);
+                    height: self.width;
+                    border-radius: Theme.dp(10);
+                    background: back-ta.pressed ? #FFFFFF26 : (back-ta.has-hover ? #FFFFFF18 : transparent);
+                    Icon {
+                        width: Theme.dp(22);
+                        height: self.width;
+                        path: Icons.chevron-left;
+                        color: Theme.text;
+                    }
+                    back-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.go-back(); }
+                    }
+                }
+                if !root.in-sub: Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: Theme.dp(30);
+                    height: self.width;
+                    border-radius: Theme.dp(8);
+                    background: #FFB5471F;
+                    Icon {
+                        width: Theme.dp(18);
+                        height: self.width;
+                        path: Icons.subtitles;
+                        color: Theme.accent;
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: root.in-sub ? root.submenu-title : Tr.t("Subtitle appearance", "Izgled titlova");
+                    color: Theme.text;
+                    font-size: Theme.sp(16);
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: Theme.dp(34);
+                    height: self.width;
+                    border-radius: Theme.dp(10);
+                    background: close-ta.pressed ? #FFFFFF26 : (close-ta.has-hover ? #FFFFFF18 : transparent);
+                    Icon {
+                        width: Theme.dp(20);
+                        height: self.width;
+                        path: Icons.close;
+                        color: Theme.text2;
+                    }
+                    close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.close(); }
+                    }
+                }
+            }
+        }
+
+        // tanka linija ispod zaglavlja
+        Rectangle {
+            height: 1px;
+            background: #FFFFFF14;
+        }
+
+        // kompaktan pregled uživo u samom panelu (uvek vidljiv, nikad ne preklapa ugrađene titlove)
+        Rectangle {
+            height: Theme.dp(62);
+            Rectangle {
+                x: Theme.dp(10);
+                y: Theme.dp(4);
+                width: parent.width - Theme.dp(20);
+                height: parent.height - Theme.dp(8);
+                border-radius: Theme.dp(10);
+                background: @linear-gradient(135deg, #1A263D 0%, #101829 52%, #2B211A 100%);
+                border-width: 1px;
+                border-color: #FFFFFF18;
+                clip: true;
+                SubRow {
+                    width: parent.width - Theme.dp(16);
+                    x: Theme.dp(8);
+                    y: (parent.height - self.preferred-height) / 2;
+                    line: { plain: Tr.t("Sample subtitle text", "Primer teksta titla"), single: true };
+                    size: max(12px, root.style.size-factor * Theme.dp(280));
+                    style: root.style;
+                }
+            }
+        }
+
+        // Glavni spisak opcija
+        if !root.in-sub: Flickable {
+            height: min(main-col.preferred-height, root.max-h - Theme.dp(186));
+            content-height: main-col.preferred-height;
+            main-col := VerticalLayout {
+                padding-left: Theme.dp(8);
+                padding-right: Theme.dp(8);
+                padding-top: Theme.dp(4);
+                padding-bottom: Theme.dp(4);
+                spacing: Theme.dp(2);
+
+                for r[i] in root.rows: Rectangle {
+                    property <bool> is-cur: root.focus-index == i;
+                    property <bool> lit: is-cur || row-ta.has-hover;
+                    height: Theme.dp(44);
+                    border-radius: Theme.dp(10);
+                    background: is-cur ? #232D42 : (row-ta.has-hover ? #1B2335 : transparent);
+                    border-width: is-cur ? Theme.dp(1.5) : 0px;
+                    border-color: Theme.accent;
+
+                    HorizontalLayout {
+                        padding-left: Theme.dp(12);
+                        padding-right: Theme.dp(8);
+                        spacing: Theme.dp(8);
+
+                        Text {
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            text: r.label;
+                            color: r.dimmed ? Theme.text2 : Theme.text;
+                            font-size: Theme.sp(14.5);
+                            font-weight: 500;
+                            overflow: elide;
+                        }
+
+                        if r.has-swatch: Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.dp(14);
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: r.swatch;
+                            border-width: 1px;
+                            border-color: #FFFFFF55;
+                            opacity: r.dimmed ? 0.45 : 1.0;
+                        }
+
+                        Text {
+                            vertical-alignment: center;
+                            text: r.value;
+                            color: r.dimmed ? #8E97AB : (lit ? Theme.accent : #C9D2E3);
+                            font-size: Theme.sp(13.8);
+                            font-weight: 600;
+                        }
+
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.dp(18);
+                            height: self.width;
+                            path: Icons.chevron-right;
+                            color: lit ? Theme.accent : #7D879C;
+                        }
+                    }
+
+                    row-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-row(i); }
+                    }
+                }
+            }
+        }
+
+        // Dugme "Reset to defaults" na dnu glavnog prikaza
+        if !root.in-sub: Rectangle {
+            height: 1px;
+            background: #FFFFFF14;
+        }
+        if !root.in-sub: Rectangle {
+            height: Theme.dp(44);
+            property <bool> is-cur: root.focus-index == root.rows.length;
+            property <bool> lit: is-cur || rst-ta.has-hover;
+            Rectangle {
+                x: Theme.dp(8);
+                y: Theme.dp(3);
+                width: parent.width - Theme.dp(16);
+                height: parent.height - Theme.dp(6);
+                border-radius: Theme.dp(10);
+                background: is-cur ? #232D42 : (rst-ta.has-hover ? #FFFFFF10 : transparent);
+                border-width: is-cur ? Theme.dp(1.5) : 0px;
+                border-color: Theme.accent;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: Theme.dp(8);
+                    Icon {
+                        y: (parent.height - self.height) / 2;
+                        width: Theme.dp(17);
+                        height: self.width;
+                        path: Icons.restore;
+                        color: lit ? Theme.accent : Theme.text2;
+                    }
+                    Text {
+                        vertical-alignment: center;
+                        text: Tr.t("Reset to defaults", "Vrati podrazumevano");
+                        color: lit ? Theme.accent : Theme.text2;
+                        font-size: Theme.sp(13.5);
+                        font-weight: 600;
+                    }
+                }
+            }
+            rst-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.reset(); }
+            }
+        }
+
+        // Podmeni sa opcijama (tačka uz izabranu vrednost + krug boje kad je boja)
+        if root.in-sub: Flickable {
+            height: min(sub-col.preferred-height, root.max-h - Theme.dp(136));
+            content-height: sub-col.preferred-height;
+            sub-col := VerticalLayout {
+                padding-left: Theme.dp(8);
+                padding-right: Theme.dp(8);
+                padding-top: Theme.dp(4);
+                padding-bottom: Theme.dp(4);
+                spacing: Theme.dp(2);
+
+                for c[i] in root.choices: Rectangle {
+                    property <bool> is-cur: root.focus-index == i;
+                    property <bool> lit: is-cur || ch-ta.has-hover;
+                    height: Theme.dp(42);
+                    border-radius: Theme.dp(10);
+                    background: is-cur ? #232D42 : (ch-ta.has-hover ? #1B2335 : (c.selected ? #FFB54714 : transparent));
+                    border-width: is-cur ? Theme.dp(1.5) : 0px;
+                    border-color: Theme.accent;
+
+                    HorizontalLayout {
+                        padding-left: Theme.dp(12);
+                        padding-right: Theme.dp(12);
+                        spacing: Theme.dp(10);
+
+                        // tačka uz aktivnu opciju (kao na referenci)
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.dp(8);
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: c.selected ? Theme.accent : transparent;
+                        }
+
+                        if c.has-swatch: Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.dp(18);
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: c.swatch;
+                            border-width: 1.5px;
+                            border-color: c.selected ? Theme.accent : #FFFFFF55;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            text: c.label;
+                            color: c.selected ? Theme.accent : Theme.text;
+                            font-size: Theme.sp(14.8);
+                            font-weight: c.selected ? 700 : 500;
+                            overflow: elide;
+                        }
+                    }
+
+                    ch-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.pick-choice(i); }
+                    }
+                }
+            }
+        }
+    }
+}

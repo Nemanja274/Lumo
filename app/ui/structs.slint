@@ -40,6 +40,34 @@ export struct SubLine {
     single: bool,
 }
 
+export struct SubStyleData {
+    size-factor: float,
+    font-color: color,
+    // 0 = none, 1 = raised, 2 = depressed, 3 = uniform, 4 = drop-shadow
+    edge-style: int,
+    edge-color: color,
+    edge-highlight: color,
+    edge-shadow: color,
+    bg-color: color,
+    has-bg: bool,
+}
+
+export struct SubStyleRow {
+    key: string,
+    label: string,
+    value: string,
+    swatch: color,
+    has-swatch: bool,
+    dimmed: bool,
+}
+
+export struct SubStyleChoice {
+    label: string,
+    swatch: color,
+    has-swatch: bool,
+    selected: bool,
+}
+
 export enum Page { home, search, discover, library, calendar, downloads, settings, addons, detail, streams, player }
 
 export struct StreamItem {
@@ -73,6 +101,8 @@ export struct SettingRow {
     summary: string,
     chevron: bool,
     muted-value: bool,
+    swatch: color,
+    has-swatch: bool,
 }
 
 export struct AddonRow {
