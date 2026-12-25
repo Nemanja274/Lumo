@@ -1,0 +1,112 @@
+name: Build Linux / CachyOS Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to attach Linux assets to (e.g. v2.0.5)"
+        required: true
+        default: "v2.0.5"
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Resolve target tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${{ github.event.release.tag_name }}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && steps.tag.outputs.tag || github.ref }}
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcb1-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build x86-64 baseline binary
+        run: |
+          cargo build --release -p lumo --bin lumo
+          cp target/release/lumo lumo-x86-64
+          strip lumo-x86-64 || true
+
+      - name: Build x86-64-v3 (CachyOS / AVX2) binary
+        env:
+          RUSTFLAGS: "-C target-cpu=x86-64-v3"
+        run: |
+          cargo build --release -p lumo --bin lumo --target-dir target-v3
+          cp target-v3/release/lumo lumo-x86-64-v3
+          strip lumo-x86-64-v3 || true
+
+      - name: Verify dynamic dependencies
+        run: |
+          ldd lumo-x86-64
+          ldd lumo-x86-64-v3
+          ls -lh lumo-x86-64 lumo-x86-64-v3
+
+      - name: Package Linux tarball
+        shell: bash
+        run: |
+          VER="${{ steps.tag.outputs.ver }}"
+          PKG="lumo-${VER}"
+          rm -rf "$PKG"
+          mkdir -p "$PKG"
+          install -m755 lumo-x86-64 "$PKG/lumo-x86-64"
+          install -m755 lumo-x86-64-v3 "$PKG/lumo-x86-64-v3"
+          install -m755 linux/install.sh "$PKG/install.sh"
+          install -m755 linux/install-cachyos.sh "$PKG/install-cachyos.sh"
+          install -m644 linux/PKGBUILD "$PKG/PKGBUILD"
+          install -m644 linux/lumo.svg "$PKG/lumo.svg"
+          install -m644 linux/lumo.desktop "$PKG/lumo.desktop"
+          if [ -f LICENSE ]; then
+            install -m644 LICENSE "$PKG/LICENSE.txt"
+          elif [ -f windows/LICENSE.txt ]; then
+            install -m644 windows/LICENSE.txt "$PKG/LICENSE.txt"
+          fi
+          tar -czf "lumo-${VER}-linux-x86_64.tar.gz" "$PKG"
+          ls -lh "lumo-${VER}-linux-x86_64.tar.gz"
+
+      - name: Upload Linux assets to existing GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          VER="${{ steps.tag.outputs.ver }}"
+          gh release upload "$TAG" \
+            "lumo-${VER}-linux-x86_64.tar.gz" \
+            "linux/install-cachyos.sh" \
+            --clobber

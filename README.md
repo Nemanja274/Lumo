@@ -46,16 +46,20 @@ Download the APK that matches your device from the latest release:
 
 Open the APK on your device to install (allow installing apps from unknown sources if Android asks).
 
-### Linux (Arch / CachyOS & others)
+### Linux (CachyOS / Arch & others)
 
-Make sure `mpv` is installed, then either install the package from Releases or build it from source:
+Run one command in your terminal — it installs `mpv` (if missing), downloads the prebuilt binary (automatically picking the `x86-64-v3` AVX2 build on CachyOS), and adds Lumo to your app menu:
 
 ```bash
-# Arch / CachyOS package
-cd linux && makepkg -si
+curl -fsSL https://raw.githubusercontent.com/Nemanja274/Lumo/main/linux/install-cachyos.sh | bash
+```
 
-# Or build directly with Cargo
-cargo build --release -p lumo
+Or download **`install-cachyos.sh`** (or **`lumo-x.y.z-linux-x86_64.tar.gz`**) directly from the latest release and run `bash install-cachyos.sh`. To uninstall later, pass `--uninstall` (or `--purge` to also delete local settings).
+
+If you prefer an Arch/CachyOS `pacman` package:
+
+```bash
+cd linux && makepkg -si
 ```
 
 For building Android APKs from source, see [android/README.md](android/README.md).

@@ -1,25 +1,27 @@
-# Lumo 2.0 — paket za CachyOS / Arch Linux od gotovog programa iz ovog foldera.
-#   makepkg -si        (instalira za sve korisnike; ./install.sh je za samo tvog korisnika)
+# Lumo 2.0 — paket za CachyOS / Arch Linux.
+#   makepkg -si        (preuzima gotovu x86-64 / x86-64-v3 arhivu sa GitHub Releases)
 pkgname=lumo
 pkgver=2.0.5
 pkgrel=1
 pkgdesc="Lumo — Stremio addon client and media player for movies and TV shows"
 arch=('x86_64')
+url="https://github.com/Nemanja274/Lumo"
 license=('GPL-3.0-or-later')
 depends=('mpv' 'fontconfig' 'libxkbcommon' 'hicolor-icon-theme')
-optdepends=('kdialog: izbor foldera za preuzimanja na KDE-u'
-            'zenity: izbor foldera za preuzimanja na GNOME-u')
-source=('lumo-x86-64' 'lumo-x86-64-v3' 'lumo.svg' 'lumo.desktop')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+optdepends=('kdialog: folder picker on KDE'
+            'zenity: folder picker on GNOME')
+source=("https://github.com/Nemanja274/Lumo/releases/download/v${pkgver}/lumo-${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
 options=(!strip !debug)
 
 package() {
+  local dir="$srcdir/lumo-${pkgver}"
   # verzija za ovaj procesor: x86-64-v3 (AVX2) ako ga podržava
   local bin=lumo-x86-64
   if /usr/lib/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v3 (supported'; then
     bin=lumo-x86-64-v3
   fi
-  install -Dm755 "$srcdir/$bin" "$pkgdir/usr/bin/lumo"
-  install -Dm644 "$srcdir/lumo.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/lumo.svg"
-  install -Dm644 "$srcdir/lumo.desktop" "$pkgdir/usr/share/applications/lumo.desktop"
+  install -Dm755 "$dir/$bin" "$pkgdir/usr/bin/lumo"
+  install -Dm644 "$dir/lumo.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/lumo.svg"
+  install -Dm644 "$dir/lumo.desktop" "$pkgdir/usr/share/applications/lumo.desktop"
 }

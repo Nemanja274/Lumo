@@ -88,11 +88,15 @@ supports_v3() {
 if supports_v3 && [ -x "$SRC_DIR/lumo-x86-64-v3" ]; then
     BIN="$SRC_DIR/lumo-x86-64-v3"
     info "Procesor podržava x86-64-v3 (AVX2): koristim optimizovanu verziju"
-else
+elif [ -x "$SRC_DIR/lumo-x86-64" ]; then
     BIN="$SRC_DIR/lumo-x86-64"
     info "Koristim osnovnu x86-64 verziju"
+elif [ -x "$SRC_DIR/install-cachyos.sh" ]; then
+    info "U ovom folderu nema gotovog binarnog fajla — preuzimam najnoviju verziju sa GitHub-a..."
+    exec bash "$SRC_DIR/install-cachyos.sh"
+else
+    fail "nije pronađen lumo-x86-64 u $SRC_DIR (pokreni linux/install-cachyos.sh za automatsko preuzimanje)."
 fi
-[ -x "$BIN" ] || fail "nije pronađen $BIN"
 
 mkdir -p "$BIN_DIR" "$APPS_DIR" "$ICON_DIR"
 install -m755 "$BIN" "$BIN_DIR/lumo.new"
