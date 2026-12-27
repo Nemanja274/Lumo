@@ -36,6 +36,9 @@ const AUTO_TICK_MS: u64 = 1_000;
 const SYNC_SAVE_EVERY: Duration = Duration::from_secs(30);
 const ANALYSIS_MIN_CACHE_MS: i64 = 10_000;
 
+const AUDIO_EQ_FULL_CHAIN: &str = "lavfi=[acompressor=threshold=0.125:ratio=4.5:attack=8:release=200:knee=4,dynaudnorm=f=250:g=15:p=0.90:m=10:c=1:b=1:s=12:threshold=0.01,alimiter=limit=0.92:attack=2:release=50:level=disabled]";
+const AUDIO_EQ_FALLBACK_CHAIN: &str = "lavfi=[dynaudnorm=f=250:g=15:p=0.90:m=10:c=1:b=1:s=12]";
+
 pub fn resize_names() -> [&'static str; 3] {
     if is_sr() {
         ["Uklopi", "Uvećaj (bez crnih ivica)", "Razvuci"]
@@ -661,8 +664,48 @@ impl Player {
             });
         self.mpv = Some(m.clone());
         self.apply_mpv_sub_style();
+        self.apply_audio_eq();
         video::set_mpv(Some(m));
         true
+    }
+
+    /// Automatski ekvilajzer zvuka (Night Mode / Dynamic Range Compressor):
+    /// 1) `acompressor` momentalno (8 ms) spušta preglasne eksplozije/efekte iznad -18 dB (4.5:1),
+    /// 2) `dynaudnorm` glatko pojačava tih govor (do +20 dB) uz očuvanje tišine ispod -40 dB,
+    /// 3) `alimiter` sprečava bilo kakvo probijanje preko -0.7 dBFS,
+    /// + `audio-normalize-downmix` i Dolby `drc_scale=1` za čist dijalog u 5.1/7.1 filmovima.
+    pub fn apply_audio_eq(&self) {
+        let on = self.core.prefs.auto_sound_eq();
+        crate::platform::audio_equalizer(on && self.active);
+        let Some(m) = self.m() else { return };
+        if on {
+            let _ = m.set_str("audio-normalize-downmix", "yes");
+            let _ = m.set_str("ad-lavc-o", "drc_scale=1");
+            if !cfg!(target_os = "android") {
+                if m.set_str("af", AUDIO_EQ_FULL_CHAIN).is_err() {
+                    let _ = m.set_str("af", AUDIO_EQ_FALLBACK_CHAIN);
+                }
+            }
+        } else {
+            let _ = m.set_str("af", "");
+            let _ = m.set_str("audio-normalize-downmix", "no");
+            let _ = m.set_str("ad-lavc-o", "");
+        }
+    }
+
+    pub fn toggle_audio_eq(&mut self) {
+        let on = !self.core.prefs.auto_sound_eq();
+        self.core.prefs.set_auto_sound_eq(on);
+        self.apply_audio_eq();
+        let msg = if on {
+            tr(
+                "Auto sound equalizer: On — boosting quiet dialogue & taming loud effects",
+                "Automatski ekvilajzer: Uključen — pojačava tih govor i utišava glasne efekte",
+            )
+        } else {
+            tr("Auto sound equalizer: Off", "Automatski ekvilajzer: Isključen")
+        };
+        self.show_hint(msg, 3_000, true);
     }
 
     /// Primenjuje kompletan stil titlova (veličina, boja, providnost, ivica, pozadina) na libmpv za ugrađene titlove.
@@ -821,6 +864,11 @@ impl Player {
             }
             P_DUR => {
                 self.dur = v.as_f64().map(|d| (d * 1000.0) as i64).unwrap_or(0);
+                if self.dur > 0 {
+                    if let Some(tr) = &self.tracker {
+                        tr.lock().set_duration_ms(self.dur);
+                    }
+                }
                 self.position_changed();
                 if self.dur > 0 && self.restarted {
                     self.on_ready();
@@ -1041,6 +1089,7 @@ impl Player {
         self.sub_style_focus = 0;
         self.external_mode = false;
         self.external_after_prepare = false;
+        crate::platform::audio_equalizer(false);
         video::set_visible(false);
         if cfg!(target_os = "android") {
             self.release_mpv();
@@ -1153,6 +1202,7 @@ impl Player {
         }
         self.configure_sub_langs();
         self.apply_mpv_sub_style();
+        self.apply_audio_eq();
         self.loaded_video_id = Some(self.ctx.video_id.clone());
         self.file_loaded = false;
         self.restarted = false;
@@ -2227,28 +2277,30 @@ impl Player {
     // audio
 
     pub fn show_audio_menu(&mut self) {
+        let eq_on = self.core.prefs.auto_sound_eq();
+        let mut options: Vec<(String, Action)> = vec![(
+            format!(
+                "{} · {}",
+                tr("Auto sound equalizer", "Automatski ekvilajzer"),
+                if eq_on { tr("On", "Uključen") } else { tr("Off", "Isključen") }
+            ),
+            Box::new(|| with_player(|p| p.toggle_audio_eq())),
+        )];
         let tracks: Vec<Value> = self.tracks.iter().filter(|t| t.get("type").and_then(|v| v.as_str()) == Some("audio")).cloned().collect();
-        if tracks.is_empty() {
-            self.show_hint(tr("No audio tracks available", "Nema dostupnih audio zapisa"), 2_500, true);
-            return;
+        for t in tracks {
+            let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let sel = t.get("selected").and_then(|v| v.as_bool()).unwrap_or(false);
+            options.push((
+                format!("{}{}", if sel { "✓ " } else { "" }, describe_audio(&t)),
+                Box::new(move || {
+                    with_player(|p| {
+                        if let Some(m) = p.m() {
+                            let _ = m.set_int("aid", tid);
+                        }
+                    })
+                }) as Action,
+            ));
         }
-        let options: Vec<(String, Action)> = tracks
-            .iter()
-            .map(|t| {
-                let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-                let sel = t.get("selected").and_then(|v| v.as_bool()).unwrap_or(false);
-                (
-                    format!("{}{}", if sel { "✓ " } else { "" }, describe_audio(t)),
-                    Box::new(move || {
-                        with_player(|p| {
-                            if let Some(m) = p.m() {
-                                let _ = m.set_int("aid", tid);
-                            }
-                        })
-                    }) as Action,
-                )
-            })
-            .collect();
         later(move || dialogs::menu("Audio", options));
     }
 
@@ -2437,6 +2489,7 @@ impl Player {
         if self.tracker.is_none() || self.tracker_for != Some(key) {
             let (sp_starts, sp_ends) = track.speech_cues();
             let mut tracker = SyncTracker::new_with_speech(track.cue_starts().to_vec(), track.cue_ends().to_vec(), sp_starts, sp_ends);
+            tracker.set_duration_ms(self.dur);
             tracker.set_intro_range(self.intro_range);
             self.tracker_pub = Some(tracker.shared());
             self.tracker_cues = Some((tracker.starts(), tracker.ends()));
@@ -2999,4 +3052,44 @@ pub fn request_close() {
         let a = app();
         a.close_page(Page::Player);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Proverava da libmpv na ovom sistemu (ako je prisutan) prihvata kompletan audio EQ filter bez grešaka.
+    #[test]
+    fn audio_eq_filter_graph_loads_cleanly() {
+        let Ok(mut m) = Mpv::create() else { return };
+        let _ = m.set_option("config", "no");
+        let _ = m.set_option("vo", "null");
+        let _ = m.set_option("ao", "null");
+        let _ = m.set_option("idle", "yes");
+        m.request_log("warn");
+        assert!(m.initialize().is_ok());
+        assert!(m.set_str("af", AUDIO_EQ_FULL_CHAIN).is_ok());
+        assert!(m.command(&["loadfile", "av://lavfi:sine=frequency=440:duration=0.2", "replace"]).is_ok());
+        let mut errors = vec![];
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            let e = m.wait_event(0.1);
+            match unsafe { mpv::convert(e) } {
+                Some(Event::Log(pref, lvl, txt)) => {
+                    if lvl == "error" || lvl == "fatal" {
+                        errors.push(format!("[{pref}/{lvl}] {}", txt.trim()));
+                    }
+                }
+                Some(Event::EndFile { reason, error }) => {
+                    if reason == mpv::END_ERROR {
+                        errors.push(format!("EndFile error: {}", mpv::err_str(error)));
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        m.destroy();
+        assert!(errors.is_empty(), "libmpv audio EQ filter errors: {errors:?}");
+    }
 }

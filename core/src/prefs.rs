@@ -427,6 +427,14 @@ impl Prefs {
         self.set("auto_sub_sync", Value::from(v));
     }
 
+    /// Automatski ekvilajzer zvuka (pojačava tih govor, utišava preglasne efekte/eksplozije).
+    pub fn auto_sound_eq(&self) -> bool {
+        self.get_bool("auto_sound_eq", false)
+    }
+    pub fn set_auto_sound_eq(&self, v: bool) {
+        self.set("auto_sound_eq", Value::from(v));
+    }
+
     /// 0 = isključeno, 1 = dugme „Preskoči uvod“ (podrazumevano), 2 = automatski.
     pub fn intro_mode(&self) -> i64 {
         self.get_int("intro_mode", INTRO_BUTTON).clamp(0, 2)
@@ -671,6 +679,11 @@ mod tests {
 
         p2.reset_sub_style();
         assert_eq!(p2.sub_style(), SubStyle::DEFAULT);
+
+        assert!(!p2.auto_sound_eq());
+        p2.set_auto_sound_eq(true);
+        let p3 = Prefs::open_at(dir.join("prefs.json"));
+        assert!(p3.auto_sound_eq());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -343,14 +343,15 @@ impl SubtitleTrack {
     pub fn cue_ends(&self) -> &[i64] {
         &self.ends
     }
-    /// Natpisi pogodni za poravnanje sa govorom: izbacuje čiste muzičke/špica redove (♪, ♫)
-    /// i čiste SDH opise zvuka u zagradama ([MUSIC PLAYING], (THEME SONG)), da muzika i efekti
-    /// ne vuku auto-sinhronizaciju na pogrešan pomak.
+    /// Natpisi pogodni za poravnanje sa govorom: izbacuje čiste muzičke/špica redove (♪, ♫, #),
+    /// čiste SDH opise zvuka u zagradama ([MUSIC PLAYING], (THEME SONG)), banere/potpise
+    /// ("Subtitles by ...", "OpenSubtitles") i preduge statične natpise (> 20 s).
     pub fn speech_cues(&self) -> (Vec<i64>, Vec<i64>) {
         let mut s = Vec::with_capacity(self.starts.len());
         let mut e = Vec::with_capacity(self.ends.len());
         for i in 0..self.starts.len() {
-            if is_speech_cue(&self.texts[i]) {
+            let dur = self.ends[i] - self.starts[i];
+            if dur <= 20_000 && is_speech_cue(&self.texts[i]) {
                 s.push(self.starts[i]);
                 e.push(self.ends[i]);
             }
@@ -399,11 +400,42 @@ impl SubtitleTrack {
     }
 }
 
-/// Da li natpis sadrži stvaran govor (ne čistu muziku ♪/♫ niti samo [SFX]/(muzika) oznaku).
+/// Da li natpis sadrži stvaran govor (ne čistu muziku ♪/♫/#, ne samo [SFX]/(muzika) oznaku niti potpis prevodioca).
 fn is_speech_cue(raw: &str) -> bool {
     let plain = to_plain(raw);
     if plain.contains('♪') || plain.contains('♫') {
         return false;
+    }
+    let trimmed = plain.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Mnogi stariji engleski SRT fajlovi koriste '#' umesto note ♪ za pesme
+    if trimmed.lines().all(|l| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with('#') || t.ends_with('#')
+    }) {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    for marker in [
+        "subtitles by",
+        "subtitle by",
+        "synced by",
+        "sync and corrections",
+        "corrected by",
+        "opensubtitles",
+        "addic7ed",
+        "subscene",
+        "podnapisi",
+        "titlovi.com",
+        "www.",
+        "http://",
+        "https://",
+    ] {
+        if lower.contains(marker) {
+            return false;
+        }
     }
     let mut depth_sq = 0u32;
     let mut depth_par = 0u32;

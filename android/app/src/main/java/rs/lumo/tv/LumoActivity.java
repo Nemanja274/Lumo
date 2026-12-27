@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.media.audiofx.DynamicsProcessing;
+import android.media.audiofx.LoudnessEnhancer;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -52,6 +54,15 @@ public class LumoActivity extends NativeActivity {
 
     /** Oslobađanje keševa kada Android javi manjak memorije ili odlazak u pozadinu. */
     static native void nativeTrimMemory(int level);
+
+    private static DynamicsProcessing sDynamics;
+    private static LoudnessEnhancer sLoudness;
+
+    @Override
+    protected void onDestroy() {
+        releaseAudioEq();
+        super.onDestroy();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -258,6 +269,82 @@ public class LumoActivity extends NativeActivity {
             if (on) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         });
+    }
+
+    private static synchronized void releaseAudioEq() {
+        try {
+            if (sDynamics != null) {
+                sDynamics.setEnabled(false);
+                sDynamics.release();
+                sDynamics = null;
+            }
+        } catch (Throwable ignored) {
+            sDynamics = null;
+        }
+        try {
+            if (sLoudness != null) {
+                sLoudness.setEnabled(false);
+                sLoudness.release();
+                sLoudness = null;
+            }
+        } catch (Throwable ignored) {
+            sLoudness = null;
+        }
+    }
+
+    /**
+     * Automatski ekvilajzer zvuka za Android: koristi DynamicsProcessing (API 28+: pojačanje tihog
+     * dijaloga + MBC kompresija glasnih efekata 4.5:1 + limiter) ili LoudnessEnhancer (API 26–27).
+     */
+    public static synchronized void setAudioEqualizer(final Activity a, final boolean on) {
+        if (!on) {
+            releaseAudioEq();
+            return;
+        }
+        if (sDynamics != null || sLoudness != null) {
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                DynamicsProcessing.Config cfg = new DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    1,
+                    false, 0,
+                    true, 1,
+                    false, 0,
+                    true
+                ).build();
+                DynamicsProcessing dp = new DynamicsProcessing(0, 0, cfg);
+                dp.setInputGainAllChannelsTo(7.0f);
+                DynamicsProcessing.Mbc mbc = new DynamicsProcessing.Mbc(true, true, 1);
+                DynamicsProcessing.MbcBand band = new DynamicsProcessing.MbcBand(
+                    true, 20000.0f,
+                    8.0f, 180.0f, 4.5f, -18.0f, 6.0f,
+                    -65.0f, 1.0f, 0.0f, 0.0f
+                );
+                mbc.setBand(0, band);
+                dp.setMbcAllChannelsTo(mbc);
+                DynamicsProcessing.Limiter lim = new DynamicsProcessing.Limiter(
+                    true, true, 0, 2.0f, 50.0f, 10.0f, -1.5f, 0.0f
+                );
+                dp.setLimiterAllChannelsTo(lim);
+                dp.setEnabled(true);
+                sDynamics = dp;
+                return;
+            }
+        } catch (Throwable t) {
+            Log.w("Lumo", "DynamicsProcessing unavailable, falling back", t);
+            releaseAudioEq();
+        }
+        try {
+            LoudnessEnhancer le = new LoudnessEnhancer(0);
+            le.setTargetGain(600); // +6 dB za tih govor
+            le.setEnabled(true);
+            sLoudness = le;
+        } catch (Throwable t) {
+            Log.w("Lumo", "LoudnessEnhancer unavailable", t);
+            releaseAudioEq();
+        }
     }
 
     /** Preuzimanja u toku (0 = gotovo): servis sa obaveštenjem drži proces živim. */

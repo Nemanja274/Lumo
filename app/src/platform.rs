@@ -11,6 +11,14 @@ pub fn player_mode(on: bool) {
     let _ = on;
 }
 
+/// Android: sistemski DSP ekvilajzer/kompresor (DynamicsProcessing / LoudnessEnhancer) dok je plejer aktivan.
+pub fn audio_equalizer(on: bool) {
+    #[cfg(target_os = "android")]
+    crate::android::audio_equalizer(on);
+    #[cfg(not(target_os = "android"))]
+    let _ = on;
+}
+
 /// Android: servis koji drži proces živim dok eksterni plejer pušta torrent sa lokalnog servera.
 pub fn torrent_service(on: bool) {
     #[cfg(target_os = "android")]

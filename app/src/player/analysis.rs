@@ -589,6 +589,8 @@ impl Worker {
         let mut samples: Vec<i16> = vec![];
         let mut samples_done: i64 = 0; // po kanalu, od start_ms
         let mut base_ms = start_ms;
+        let mut initial_pts_calibrated = false;
+        let mut drift_hits: u32 = 0;
         let mut last_check = Instant::now();
         let mut last_pts: Option<f64> = None;
         let mut idle_since: Option<Instant> = None;
@@ -684,23 +686,41 @@ impl Worker {
             samples.clear();
             samples.extend(carry[..usable].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
             carry.drain(..usable);
+            // Početna kalibracija: posle seek-a mpv može početi na najbližem audio paketu koji se
+            // razlikuje od traženog start_ms -> jednom poravnaj base_ms na stvarni audio-pts.
+            if !initial_pts_calibrated && samples_done == 0 {
+                if let Some(pts) = last_pts {
+                    let pending = (fifo.pending() + carry.len()) as i64 / frame_bytes as i64;
+                    let actual_ms = ((pts * 1000.0) as i64 - pending * 1000 / RATE).max(0);
+                    if (actual_ms - base_ms).abs() > 150 && (actual_ms - base_ms).abs() < 10_000 {
+                        base_ms = actual_ms;
+                    }
+                    initial_pts_calibrated = true;
+                }
+            }
             let t_us = base_ms * 1000 + samples_done * 1_000_000 / RATE;
             self.tap.pcm(&samples, t_us);
             samples_done += (samples.len() / channels) as i64;
             let now_ms = base_ms + samples_done * 1000 / RATE;
             self.sh.position_ms.store(now_ms.max(self.sh.position_ms.load(Ordering::SeqCst)), Ordering::SeqCst);
-            // Provera vremena: pozicija mpv-a (audio-pts) mora da se slaže sa brojem uzoraka; inače
-            // (rupa u zvuku fajla) brojanje kreće od tačne pozicije.
+            // Provera vremena: pozicija mpv-a (audio-pts) mora da se slaže sa brojem uzoraka; samo
+            // stvarna rupa u fajlu (> 3,5 s potvrđeno 2× uzastopno) pomera base_ms — izbegava lažne
+            // praznine u SpeechTimeline-u zbog internog mpv PCM bafera.
             if last_check.elapsed() > Duration::from_secs(5) {
                 last_check = Instant::now();
                 if let Some(pts) = last_pts {
                     let pending = (fifo.pending() + carry.len()) as i64 / frame_bytes as i64;
                     let expect_ms = (pts * 1000.0) as i64 - pending * 1000 / RATE;
-                    // (pozicija stiže kao događaj sa malim kašnjenjem: samo velika razlika je rupa)
-                    if (expect_ms - now_ms).abs() > 1500 {
-                        base_ms = expect_ms;
-                        samples_done = 0;
-                        self.tap.discontinuity();
+                    if (expect_ms - now_ms).abs() > 3500 {
+                        drift_hits += 1;
+                        if drift_hits >= 2 {
+                            base_ms = expect_ms;
+                            samples_done = 0;
+                            drift_hits = 0;
+                            self.tap.discontinuity();
+                        }
+                    } else {
+                        drift_hits = 0;
                     }
                 }
             }

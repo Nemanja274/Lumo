@@ -124,9 +124,10 @@ impl SpeechTimeline {
 // ================================================================================================
 // Merač govora
 
-/// Pretvara PCM u energiju govornog opsega po okviru od 20 ms (kao SpeechMeter.kt: dva biquad
-/// filtra u float32, uzorak po uzorak). Za 5.1/7.1 (i 3 kanala) koristi centralni kanal, za stereo
-/// sredinu (L+R)/2.
+/// Pretvara PCM u energiju govornog opsega po okviru od 20 ms (dva biquad filtra u float32).
+/// Za 5.1/7.1 (i 3 kanala) koristi centralni kanal uz blago prigušenje kad muzika/efekti dominiraju
+/// u L/R kanalima; uz to proverava udeo energije u govornom opsegu (300–3500 Hz) u odnosu na ceo
+/// spektar da tutnjava, eksplozije i šum vode ne liče na govor.
 pub struct SpeechMeter {
     sample_rate: i64,
     channels: usize,
@@ -137,6 +138,8 @@ pub struct SpeechMeter {
     ls: [f32; 4],
     frame: i64,
     acc: f64,
+    total_acc: f64,
+    lr_acc: f64,
     n: i64,
     expected_next_us: Option<i64>,
 }
@@ -145,7 +148,21 @@ const FRAME_US: i64 = FRAME_MS * 1000;
 
 impl Default for SpeechMeter {
     fn default() -> Self {
-        SpeechMeter { sample_rate: 0, channels: 0, pick: -1, hb: [0.0; 5], lb: [0.0; 5], hs: [0.0; 4], ls: [0.0; 4], frame: -1, acc: 0.0, n: 0, expected_next_us: None }
+        SpeechMeter {
+            sample_rate: 0,
+            channels: 0,
+            pick: -1,
+            hb: [0.0; 5],
+            lb: [0.0; 5],
+            hs: [0.0; 4],
+            ls: [0.0; 4],
+            frame: -1,
+            acc: 0.0,
+            total_acc: 0.0,
+            lr_acc: 0.0,
+            n: 0,
+            expected_next_us: None,
+        }
     }
 }
 
@@ -181,6 +198,8 @@ impl SpeechMeter {
         self.ls = [0.0; 4];
         self.frame = -1;
         self.acc = 0.0;
+        self.total_acc = 0.0;
+        self.lr_acc = 0.0;
         self.n = 0;
         self.expected_next_us = None;
     }
@@ -201,6 +220,8 @@ impl SpeechMeter {
             if (media_us - e).abs() > 40_000 {
                 self.frame = -1;
                 self.acc = 0.0;
+                self.total_acc = 0.0;
+                self.lr_acc = 0.0;
                 self.n = 0;
             }
         }
@@ -209,14 +230,17 @@ impl SpeechMeter {
         let [mut hx1, mut hx2, mut hy1, mut hy2] = self.hs;
         let [mut lx1, mut lx2, mut ly1, mut ly2] = self.ls;
         let rd = |v: i16| v as f32 / 32768.0;
+        let has_center = self.pick >= 0 && (self.pick as usize) < ch;
         for i in 0..count {
             let base = i * ch;
-            let x = if self.pick >= 0 && (self.pick as usize) < ch {
-                rd(samples[base + self.pick as usize])
+            let (x, lr_sq) = if has_center {
+                let fl = rd(samples[base]);
+                let fr = rd(samples[base + 1]);
+                (rd(samples[base + self.pick as usize]), ((fl * fl + fr * fr) * 0.5) as f64)
             } else if ch >= 2 {
-                (rd(samples[base]) + rd(samples[base + 1])) * 0.5
+                ((rd(samples[base]) + rd(samples[base + 1])) * 0.5, 0.0)
             } else {
-                rd(samples[base])
+                (rd(samples[base]), 0.0)
             };
             // high-pass
             let h = hb0 * x + hb1 * hx1 + hb2 * hx2 - ha1 * hy1 - ha2 * hy2;
@@ -240,6 +264,8 @@ impl SpeechMeter {
                 self.frame = f;
             }
             self.acc += (y * y) as f64;
+            self.total_acc += (x * x) as f64;
+            self.lr_acc += lr_sq;
             self.n += 1;
         }
         self.hs = [hx1, hx2, hy1, hy2];
@@ -250,9 +276,32 @@ impl SpeechMeter {
     fn flush_frame(&mut self, tl: &SpeechTimeline) {
         // Okvir se upisuje samo ako je bar upola pun (ivice posle seek-a ne kvare merenje).
         if self.frame >= 0 && self.n >= self.sample_rate / 100 {
-            tl.put(self.frame, (self.acc / self.n as f64 + 1e-10).log10() as f32);
+            let n = self.n as f64;
+            let speech_e = self.acc / n;
+            let total_e = self.total_acc / n;
+            let mut val = (speech_e + 1e-10).log10();
+            // Udeo govornog opsega (300–3500 Hz) u ukupnoj energiji: duboka tutnjava/eksplozije
+            // i širokopojasni šum vode/kiše imaju mali udeo pa se blago prigušuju.
+            if total_e > 1e-7 {
+                let purity = (speech_e / (total_e + 1e-10)).clamp(0.05, 1.0);
+                if purity < 0.45 {
+                    val += 0.65 * (purity / 0.45).log10();
+                }
+            }
+            // Surround (5.1/7.1): kad muzika ili efekti u L/R kanalima jako nadjačaju centralni
+            // kanal, dodatno priguši da orkestar / voda ne glume dijalog.
+            if self.pick >= 0 {
+                let lr_e = self.lr_acc / n;
+                if lr_e > 1e-6 && total_e < lr_e * 0.6 {
+                    let ratio = ((total_e + 1e-10) / (lr_e * 0.6)).clamp(0.08, 1.0);
+                    val += 0.75 * ratio.log10();
+                }
+            }
+            tl.put(self.frame, val as f32);
         }
         self.acc = 0.0;
+        self.total_acc = 0.0;
+        self.lr_acc = 0.0;
         self.n = 0;
     }
 }
@@ -464,6 +513,62 @@ pub fn z_curve(speech: &[f32], first_frame: i64, starts: &[i64], ends: &[i64], m
     let p = prepare(speech, max_offset_ms, min_frames)?;
     let z = curve(&p, first_frame, starts, ends, scale)?;
     Some((z, p.k))
+}
+
+/// Maksimalan z-skor u z-krivi oko zadatog pomaka (u okviru ±tol_frames okvira).
+pub fn z_at_offset(z: &[f64], k: i64, offset_ms: i64, tol_frames: i64) -> f64 {
+    let j = k - offset_ms / F;
+    let mut best = f64::NEG_INFINITY;
+    for q in (j - tol_frames)..=(j + tol_frames) {
+        if q >= 0 && (q as usize) < z.len() {
+            best = best.max(z[q as usize]);
+        }
+    }
+    if best == f64::NEG_INFINITY { 0.0 } else { best }
+}
+
+/// Najbolji pomak, njegov z-skor i margina (razlika do drugog najboljeg vrha van ±1 s) iz z-krive.
+pub fn peak_of_curve(z: &[f64], k: i64) -> Option<(i64, f64, f64)> {
+    if z.is_empty() {
+        return None;
+    }
+    let mut bj = 0;
+    for j in 1..z.len() {
+        if z[j] > z[bj] {
+            bj = j;
+        }
+    }
+    let mut second = f64::NEG_INFINITY;
+    for (j, zj) in z.iter().enumerate() {
+        if (j as i64 - bj as i64).abs() > EXCL && *zj > second {
+            second = *zj;
+        }
+    }
+    if second == f64::NEG_INFINITY {
+        return None;
+    }
+    let d = k - bj as i64;
+    Some((d * F, z[bj], z[bj] - second))
+}
+
+/// Koliko govornih natpisa pada unutar opsega [from_ms, to_ms] za dati pomak i brzinu.
+pub fn cues_in_window(starts: &[i64], ends: &[i64], from_ms: i64, to_ms: i64, offset_ms: i64, scale: f64) -> usize {
+    if starts.is_empty() || to_ms <= from_ms {
+        return 0;
+    }
+    let sub_lo = ((from_ms - offset_ms) as f64 / scale) as i64;
+    let sub_hi = ((to_ms - offset_ms) as f64 / scale) as i64;
+    let lo = ends.partition_point(|&e| e < sub_lo);
+    let mut cnt = 0;
+    for i in lo..starts.len() {
+        if starts[i] > sub_hi {
+            break;
+        }
+        if ends[i] >= sub_lo {
+            cnt += 1;
+        }
+    }
+    cnt
 }
 
 fn solve_scale(p: &Prep, first_frame: i64, starts: &[i64], ends: &[i64], scale: f64) -> Option<SubSyncResult> {
@@ -729,5 +834,53 @@ mod tests {
         assert_eq!(tl.filled_until(5, 100), 7);
         let c = tl.copy(4, 8);
         assert!(c[0].is_nan() && c[1] == 1.0);
+    }
+
+    /// 5.1 surround: centralni kanal (dijalog) mora imati višu vrednost od istog tona kad grmi u L/R (orkestar/efekti),
+    /// a duboka tutnjava (80 Hz) mora biti snažno prigušena u odnosu na glas (1000 Hz).
+    #[test]
+    fn speech_meter_discriminates_speech_from_rumble_and_lr_music() {
+        let sr = 16_000i64;
+        let ch = 6usize; // 5.1: FL, FR, FC, LFE, SL, SR
+        let n_samp = 320 * 4; // 80 ms
+        let mut meter = SpeechMeter::default();
+        assert!(meter.configure(sr, ch));
+
+        // 1) Čist dijalog u centralnom kanalu (1 kHz)
+        let tl_voice = SpeechTimeline::new();
+        let mut buf = vec![0i16; n_samp * ch];
+        for i in 0..n_samp {
+            let s = (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / sr as f64).sin();
+            buf[i * ch + 2] = (s * 12000.0) as i16;
+        }
+        meter.process(&buf, 0, &tl_voice);
+        let voice_v = tl_voice.copy(1, 3)[0];
+
+        // 2) Glasna muzika u L/R sa malim curenjem u centar
+        meter.reset();
+        let tl_music = SpeechTimeline::new();
+        let mut buf_m = vec![0i16; n_samp * ch];
+        for i in 0..n_samp {
+            let s = (2.0 * std::f64::consts::PI * 1000.0 * i as f64 / sr as f64).sin();
+            buf_m[i * ch] = (s * 24000.0) as i16;
+            buf_m[i * ch + 1] = (s * 24000.0) as i16;
+            buf_m[i * ch + 2] = (s * 6000.0) as i16;
+        }
+        meter.process(&buf_m, 0, &tl_music);
+        let music_v = tl_music.copy(1, 3)[0];
+
+        // 3) Duboka tutnjava / eksplozija (80 Hz) u centralnom kanalu
+        meter.reset();
+        let tl_rumble = SpeechTimeline::new();
+        let mut buf_r = vec![0i16; n_samp * ch];
+        for i in 0..n_samp {
+            let s = (2.0 * std::f64::consts::PI * 80.0 * i as f64 / sr as f64).sin();
+            buf_r[i * ch + 2] = (s * 20000.0) as i16;
+        }
+        meter.process(&buf_r, 0, &tl_rumble);
+        let rumble_v = tl_rumble.copy(1, 3)[0];
+
+        assert!(voice_v > music_v + 0.5, "voice={voice_v} music={music_v}");
+        assert!(voice_v > rumble_v + 1.5, "voice={voice_v} rumble={rumble_v}");
     }
 }

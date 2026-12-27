@@ -99,6 +99,11 @@ pub fn player_mode(on: bool) {
     let _ = call(|env, cls, act| env.call_static_method(cls, "playerMode", "(Landroid/app/Activity;Z)V", &[JValue::Object(act), JValue::from(on)]).map(|_| ()));
 }
 
+/// Automatski ekvilajzer zvuka (Android DynamicsProcessing / LoudnessEnhancer) dok je plejer otvoren.
+pub fn audio_equalizer(on: bool) {
+    let _ = call(|env, cls, act| env.call_static_method(cls, "setAudioEqualizer", "(Landroid/app/Activity;Z)V", &[JValue::Object(act), JValue::from(on)]).map(|_| ()));
+}
+
 /// Ekran ne gasi dok video ide (FLAG_KEEP_SCREEN_ON).
 pub fn keep_screen_on(on: bool) {
     let _ = call(|env, cls, act| env.call_static_method(cls, "keepScreenOn", "(Landroid/app/Activity;Z)V", &[JValue::Object(act), JValue::from(on)]).map(|_| ()));

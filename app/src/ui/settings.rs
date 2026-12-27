@@ -292,6 +292,21 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             swatch: None,
         },
         ItemSpec {
+            key: "autoSoundEq",
+            group: g_playback,
+            icon: "equalizer",
+            title: tr("Auto sound equalizer", "Automatski ekvilajzer zvuka").into(),
+            value: yes_no(p.auto_sound_eq(), tr("On", "Uključen"), tr("Off", "Isključen")),
+            summary: tr(
+                "Brings up quiet dialogue and softens loud sound effects automatically (also in player Audio menu)",
+                "Automatski pojačava tih govor i utišava preglasne efekte i eksplozije (dostupno i u Audio meniju plejera)",
+            )
+            .into(),
+            chevron: false,
+            muted_value: !p.auto_sound_eq(),
+            swatch: None,
+        },
+        ItemSpec {
             key: "quality",
             group: g_playback,
             icon: "hd",
@@ -896,6 +911,19 @@ fn activate(a: &App, key: &str) {
                 p.set_intro_mode(i as i64);
                 after_set(&app());
             });
+        }
+        "autoSoundEq" => {
+            let p2 = p.clone();
+            choose_bool(
+                tr("Auto sound equalizer", "Automatski ekvilajzer zvuka"),
+                [tr("Off", "Isključen"), tr("On", "Uključen")],
+                p.auto_sound_eq(),
+                1,
+                move |v| {
+                    p2.set_auto_sound_eq(v);
+                    crate::player::controller::with_player(|pl| pl.apply_audio_eq());
+                },
+            );
         }
         "privacyMode" => {
             let p2 = p.clone();
