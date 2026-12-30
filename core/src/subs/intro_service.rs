@@ -75,17 +75,23 @@ impl IntroSession {
     }
 
     pub fn set_known_intro(&self, known: bool) {
-        self.known_intro.store(known, Ordering::Relaxed);
+        let was = self.known_intro.swap(known, Ordering::Relaxed);
+        if known && !was {
+            // Uvod je upravo pronađen (online baza / sačuvan rezultat): odmah zaustavi `lumo-intro`
+            // radnu nit i oslobodi resampler umesto da čeka kraj epizode.
+            self.resampler.lock().0 = None;
+            if let Err(TrySendError::Full(_)) = self.tx.try_send(Msg::End) {
+                while self.rx.try_recv().is_ok() {}
+                let _ = self.tx.try_send(Msg::End);
+            }
+        }
     }
 
     /// Sesija još sluša (uvod je u prvih ~10 min epizode).
-    /// Na slabijim Android uređajima (<= 1,5 GB RAM / 32-bit) ako je uvod već poznat iz online baze
-    /// ili sačuvanog rezultata, ne pokreće se druga libmpv instanca samo radi lokalnog otiska (~20 MB uštede).
+    /// Kada je uvod već poznat iz online baze ili ranijeg gledanja, ne pokreće se lokalni otisak
+    /// i druga libmpv instanca može mirno da se parkira čim se titl sinhronizuje.
     pub fn needs_audio(&self, media_ms: Option<i64>) -> bool {
-        if self.closed() {
-            return false;
-        }
-        if crate::prefs::is_low_ram_android() && self.known_intro.load(Ordering::Relaxed) {
+        if self.closed() || self.known_intro.load(Ordering::Relaxed) {
             return false;
         }
         match media_ms {
@@ -105,6 +111,11 @@ impl IntroSession {
             let cached = s.db.get(&me.video_id).copied();
             if stored.is_some() || cached.is_some_and(|d| db_fresh(&d, now_ms()) && db_range(&d).is_some()) {
                 me.known_intro.store(true, Ordering::Relaxed);
+                if !me.closed() {
+                    (me.on_ready)(stored, cached);
+                }
+                // Uvod za ovu epizodu je već poznat: ne pokreći `lumo-intro` nit ni IntroMatcher tabele.
+                return;
             }
             // Ova epizoda se ne poredi sama sa sobom (ponovno gledanje), ali njen raniji snimak se nastavlja.
             let refs: Vec<_> = s.sigs.iter().cloned().chain(s.recs.iter().filter(|r| r.tag != me.video_id).cloned()).collect();
@@ -153,7 +164,7 @@ impl IntroSession {
 
     /// PCM (s16 isprepleteno) iz niti za analizu zvuka.
     pub fn pcm(&self, samples: &[i16], media_us: i64, sample_rate: i64, channels: usize) {
-        if !self.ready.load(Ordering::SeqCst) || self.closed() || media_us < 0 || media_us > LIMIT_US {
+        if !self.ready.load(Ordering::SeqCst) || self.closed() || self.known_intro.load(Ordering::Relaxed) || media_us < 0 || media_us > LIMIT_US {
             return;
         }
         let mut g = self.resampler.lock();

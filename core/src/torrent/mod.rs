@@ -37,16 +37,18 @@ pub const DEFAULT_HTTP_TRACKERS: [&str; 7] = [
 pub fn rt() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
-        let n = if cfg!(target_os = "android") {
+        let low = crate::prefs::is_low_ram_android();
+        let n = if low {
+            1
+        } else if cfg!(target_os = "android") {
             2
         } else {
             std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(2, 4)
         };
-        let low = crate::prefs::is_low_ram_android();
         let mut b = tokio::runtime::Builder::new_multi_thread();
         b.worker_threads(n)
             .thread_name("lumo-torrent")
-            .max_blocking_threads(if low { 4 } else if cfg!(target_os = "android") { 6 } else { 16 })
+            .max_blocking_threads(if low { 2 } else if cfg!(target_os = "android") { 6 } else { 16 })
             .enable_all();
         if cfg!(target_os = "android") {
             b.thread_stack_size(if low { 256 * 1024 } else { 512 * 1024 });
@@ -212,5 +214,17 @@ mod tests {
         assert_eq!(normalize_hash("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), "0".repeat(40));
         let m = magnet("ab", &["udp://x:1/announce".into()], Some("A B"));
         assert!(m.starts_with("magnet:?xt=urn:btih:ab&dn=A+B&tr=udp%3A%2F%2Fx%3A1%2Fannounce"));
+    }
+
+    #[test]
+    fn single_worker_multi_thread_supports_block_in_place() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let v = rt.block_on(async { tokio::task::block_in_place(|| 42u32) });
+        assert_eq!(v, 42);
     }
 }

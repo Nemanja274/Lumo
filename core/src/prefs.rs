@@ -175,6 +175,9 @@ pub const INTRO_NAMES_EN: [&str; 3] = ["Off", "\"Skip intro\" button", "Automati
 /// Bafer za video (mpv keš unapred). 0 = automatski.
 pub const BUFFER_OPTIONS_MB: [i64; 5] = [0, 64, 150, 400, 1024];
 
+/// Opcije koraka brzog premotavanja u plejeru (sekunde).
+pub const SEEK_STEP_OPTIONS: [i64; 4] = [5, 10, 15, 30];
+
 pub const HWDEC_VALUES: [&str; 3] = ["auto-safe", "auto-copy-safe", "no"];
 pub const HWDEC_NAMES: [&str; 3] = ["Automatski (preporučeno)", "Kompatibilni režim (kopiranje)", "Isključeno (procesor)"];
 pub const HWDEC_NAMES_EN: [&str; 3] = ["Automatic (recommended)", "Compatibility mode (copy-back)", "Off (CPU)"];
@@ -441,6 +444,24 @@ impl Prefs {
     }
     pub fn set_intro_mode(&self, v: i64) {
         self.set("intro_mode", Value::from(v.clamp(0, 2)));
+    }
+
+    /// Automatsko odbrojavanje i prelazak na sledeću epizodu u poslednjih 35 s.
+    pub fn auto_next_episode(&self) -> bool {
+        self.get_bool("auto_next_episode", true)
+    }
+    pub fn set_auto_next_episode(&self, v: bool) {
+        self.set("auto_next_episode", Value::from(v));
+    }
+
+    /// Korak brzog premotavanja strelicama i dugmadima u plejeru (5 / 10 / 15 / 30 s).
+    pub fn seek_step_secs(&self) -> i64 {
+        let v = self.get_int("seek_step_secs", 10);
+        SEEK_STEP_OPTIONS.iter().copied().min_by_key(|x| (x - v).abs()).unwrap_or(10)
+    }
+    pub fn set_seek_step_secs(&self, v: i64) {
+        let clean = SEEK_STEP_OPTIONS.iter().copied().min_by_key(|x| (x - v).abs()).unwrap_or(10);
+        self.set("seek_step_secs", Value::from(clean));
     }
 
     /// Bez ijedne animacije.

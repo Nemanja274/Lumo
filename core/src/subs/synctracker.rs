@@ -74,6 +74,15 @@ const HEALTH_EVERY_BAD: i64 = 6; // svakih 12 s kad sumnjamo na out-of-sync
 const HEALTH_WIN_F: i64 = 140 * 50;
 const HEALTH_MIN_FRAMES: usize = 35 * 50;
 const FAR_CONFIRM_GAP_BLK: i64 = 10; // min 20 s između dve potvrde kad napuštamo dokazano sidro
+// Ograničenje memorije za duge filmove (3+ h): stari blokovi se zaleđuju u `pieces` bez gubitka tačnosti.
+const CHAIN_COMPACT_AT: usize = 300; // 10 min aktivnog DP lanca
+const CHAIN_KEEP: usize = 180; // čuva poslednjih 6 min (360 s >= SCALE_WINDOW_S = 240 s)
+const TIMELINE_KEEP_BEHIND_F: i64 = 360 * 50; // čuva bar 6 min govora iza pozicije gledanja
+// Pametno parkiranje druge mpv instance kad je film stabilno usklađen: budi se 20 s pre kraja
+// već analiziranog dela (0 rupa u analizi, a druga mpv instanca spava ~90–130 s po ciklusu).
+const PARK_MIN_AHEAD_MS: i64 = 110_000;
+const PARK_MIN_PROCESSED_AHEAD_MS: i64 = 90_000;
+const PARK_WAKE_LEAD_MS: i64 = 20_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verify {
@@ -116,6 +125,8 @@ pub struct Published {
     pub status: String,
     pub last_reason: String,
     pub backlog: bool,
+    /// Do kog vremena videa (ms) analiza zvuka može mirno da bude parkirana (0 = ne parkiraj).
+    pub park_until_ms: i64,
 }
 
 pub struct SyncTracker {
@@ -177,6 +188,10 @@ pub struct SyncTracker {
     pending_far_off: Option<(i64, i64)>,
     last_health_blk: i64,
     unhealthy_streak: u32,
+    /// Kraj poslednjeg prozora (ms) na kome je watchdog potvrdio zdravu sinhronizaciju (z >= 3.0).
+    last_healthy_hi_ms: i64,
+    /// Do kog vremena videa (ms) druga mpv instanca može biti parkirana (0 = mora da radi).
+    pub park_until_ms: i64,
 }
 
 fn seg_at_f(l: &[Seg], f: i64) -> Option<Seg> {
@@ -317,6 +332,8 @@ impl SyncTracker {
             pending_far_off: None,
             last_health_blk: -HEALTH_EVERY_OK,
             unhealthy_streak: 0,
+            last_healthy_hi_ms: 0,
+            park_until_ms: 0,
         };
         t.build_masks(1.0);
         t.set_prior();
@@ -379,6 +396,8 @@ impl SyncTracker {
             self.pending_far_off = None;
             self.last_health_blk = -HEALTH_EVERY_OK;
             self.unhealthy_streak = 0;
+            self.last_healthy_hi_ms = 0;
+            self.park_until_ms = 0;
             self.set_prior();
             self.publish_shared();
             return true;
@@ -427,6 +446,14 @@ impl SyncTracker {
         p.status = self.status.clone();
         p.last_reason = self.last_reason.clone();
         p.backlog = self.backlog;
+        p.park_until_ms = self.park_until_ms;
+    }
+
+    /// Korisnik je premotao video ili promenio audio zapis: odmah budi analizu ako je parkirana.
+    pub fn on_seek(&mut self) {
+        self.park_until_ms = 0;
+        self.last_healthy_hi_ms = 0;
+        self.publish_shared();
     }
 
     /// Koliko delova sa različitim pomakom je nađeno (razlike do 100 ms se ne broje).
@@ -986,6 +1013,70 @@ impl SyncTracker {
         out
     }
 
+    /// Spaja susedne `Piece` delove da `self.pieces` ne raste na stotine sitnih fragmenata.
+    fn merge_pieces(mut list: Vec<Piece>) -> Vec<Piece> {
+        list.sort_by_key(|p| p.lo);
+        let mut out: Vec<Piece> = Vec::with_capacity(list.len());
+        for p in list {
+            if let Some(prev) = out.last_mut() {
+                if prev.hi == p.lo {
+                    prev.hi = p.hi;
+                    for s in p.segs {
+                        if let Some(last) = prev.segs.last() {
+                            if last.offset_ms == s.offset_ms && last.scale == s.scale {
+                                continue;
+                            }
+                        }
+                        prev.segs.push(s);
+                    }
+                    continue;
+                }
+            }
+            out.push(p);
+        }
+        out
+    }
+
+    /// Zaleđuje stare blokove DP lanca (> 6 min iza fronta) u `self.pieces` i oslobađa `c_stay`
+    /// bitsetove: za 3-satni film memorija ostaje ~330 KB umesto ~6 MB, bez gubitka tačnosti.
+    fn compact_chain(&mut self) {
+        if !self.locked || self.c_blocks.len() <= CHAIN_COMPACT_AT {
+            return;
+        }
+        self.backtrace();
+        let cut = self.c_blocks.len() - CHAIN_KEEP;
+        if cut == 0 {
+            return;
+        }
+        let mut segs = vec![];
+        let mut prev: isize = -1;
+        for i in 0..cut {
+            let d = self.path.get(i).copied().unwrap_or(-1);
+            if d != prev {
+                segs.push(Seg {
+                    start_f: self.c_blocks[i] * BLOCK,
+                    offset_ms: (d as i64 - self.k) * F,
+                    scale: self.scale,
+                });
+                prev = d;
+            }
+        }
+        let prefix = Piece {
+            lo: self.c_blocks[0] * BLOCK,
+            hi: self.c_blocks[cut] * BLOCK,
+            segs,
+        };
+        let mut kept = Self::cut(&self.pieces, prefix.lo, prefix.hi);
+        kept.push(prefix);
+        self.pieces = Self::merge_pieces(kept);
+        self.c_blocks.drain(..cut);
+        self.c_stay.drain(..cut);
+        self.c_from.drain(..cut);
+        self.path.drain(..cut);
+        let first_b = self.c_blocks[0];
+        self.done.retain(|&b| b >= first_b);
+    }
+
     /// Mapa delova: odslušani delovi po redu; između njih važi pomak prethodnog.
     fn publish(&mut self) {
         let mut out: Vec<Seg> = vec![];
@@ -1032,7 +1123,7 @@ impl SyncTracker {
     fn restart(&mut self, b: i64) {
         if self.locked {
             self.backtrace();
-            self.pieces = self.all_pieces();
+            self.pieces = Self::merge_pieces(self.all_pieces());
             self.c_blocks.clear();
             self.publish();
             let off_ms = seg_at_f(&self.segs, b * BLOCK)
@@ -1129,6 +1220,8 @@ impl SyncTracker {
         self.offset_ms = new_off_ms;
         self.unhealthy_streak = 0;
         self.pending_far_off = None;
+        self.last_healthy_hi_ms = 0;
+        self.park_until_ms = 0;
         self.last_reason = reason.into();
         self.publish();
     }
@@ -1177,6 +1270,7 @@ impl SyncTracker {
         if z_cur >= 3.0 {
             self.unhealthy_streak = 0;
             self.restored = false;
+            self.last_healthy_hi_ms = self.last_healthy_hi_ms.max(hi_f * F);
             if cues_cur >= 5 {
                 self.reinforce_anchor(cur_off);
             }
@@ -1245,6 +1339,10 @@ impl SyncTracker {
         let pos_f = pos_ms / F;
         let heard_f = heard_ms / F;
         let seeked = self.last_pos_f >= 0 && (pos_f < self.last_pos_f - 2 * 50 || pos_f > self.last_pos_f + 20 * 50);
+        if seeked {
+            self.park_until_ms = 0;
+            self.last_healthy_hi_ms = 0;
+        }
         self.last_pos_f = pos_f;
         self.ticks += 1;
         let was_locked = self.locked;
@@ -1265,14 +1363,23 @@ impl SyncTracker {
         }
 
         if !self.locked {
+            self.park_until_ms = 0;
             self.status = if self.c_blocks.len() < 3 {
-            crate::i18n::tr("listening to speech…", "slušam govor…")
-        } else {
-            crate::i18n::tr("checking…", "proveravam…")
-        }
-        .to_string();
+                crate::i18n::tr("listening to speech…", "slušam govor…")
+            } else {
+                crate::i18n::tr("checking…", "proveravam…")
+            }
+            .to_string();
             return None;
         }
+        self.compact_chain();
+        if !self.restored && self.fb > 0 {
+            let keep_from_f = pos_f.min(self.fb * BLOCK).saturating_sub(TIMELINE_KEEP_BEHIND_F);
+            if keep_from_f > 0 {
+                tl.prune_before(keep_from_f);
+            }
+        }
+        self.park_until_ms = self.compute_park_until_ms(pos_ms, heard_ms);
         self.backtrace();
         self.publish();
         let seg = seg_at_f(&self.segs, pos_f);
@@ -1297,6 +1404,43 @@ impl SyncTracker {
             }
         }
         None
+    }
+
+    /// Izračunava do kog vremena videa (ms) druga mpv instanca za analizu može biti parkirana
+    /// (0 = mora da radi). Parkira se tek kad je film dokazano usklađen i ima >= 110 s unapred
+    /// obrađenog zvuka, a budi se 20 s pre kraja obrađenog dela (bez ikakve rupe u analizi).
+    fn compute_park_until_ms(&self, pos_ms: i64, heard_ms: i64) -> i64 {
+        let scale_ok = if self.scale == 1.0 {
+            self.scale_checks >= 2
+        } else {
+            self.scale_checks >= SCALE_EARLY_CHECKS
+        };
+        if !self.locked
+            || !self.confident
+            || !self.ever_conf
+            || self.restored
+            || self.unhealthy_streak > 0
+            || self.pending_far_off.is_some()
+            || self.drifting()
+            || !scale_ok
+            || self.anchor_hits < 2
+        {
+            return 0;
+        }
+        if self.video_dur_ms > 0 && heard_ms >= self.video_dur_ms - 5_000 && self.last_healthy_hi_ms >= pos_ms {
+            return self.video_dur_ms;
+        }
+        let processed_ms = self.fb * BLOCK * F;
+        if heard_ms - pos_ms >= PARK_MIN_AHEAD_MS
+            && processed_ms >= pos_ms + PARK_MIN_PROCESSED_AHEAD_MS
+            && self.last_healthy_hi_ms >= pos_ms
+        {
+            (processed_ms.min(heard_ms) - PARK_WAKE_LEAD_MS).max(self.park_until_ms)
+        } else if self.park_until_ms > pos_ms {
+            self.park_until_ms
+        } else {
+            0
+        }
     }
 
     /// Poslednja tri dela mape idu stalno na istu stranu (titl "beži" — druga brzina slike?).
@@ -1383,6 +1527,8 @@ impl SyncTracker {
         self.anchor_hits = if sr.strong() { 2 } else { 1 };
         self.pending_far_off = None;
         self.unhealthy_streak = 0;
+        self.last_healthy_hi_ms = 0;
+        self.park_until_ms = 0;
         self.locked = true;
         self.status.clear();
         let b = sf / BLOCK;
@@ -1398,7 +1544,7 @@ impl SyncTracker {
     // ------------------------------------------------------------------ pamćenje između gledanja
 
     /// Mapa za čuvanje (isti video + isti titl → sledeći put titl je odmah usklađen), kao tekst:
-    /// "3|bitovi brzine|lo,hi,start,pomak,start,pomak…|lo,hi,…". None dok praćenje nije bilo pouzdano.
+    /// "4|bitovi brzine|lo,hi,start,pomak,start,pomak…|lo,hi,…". None dok praćenje nije bilo pouzdano.
     pub fn export_state(&mut self) -> Option<String> {
         if !self.locked || !self.ever_conf {
             return None;
@@ -1408,7 +1554,7 @@ impl SyncTracker {
         if all.is_empty() {
             return None;
         }
-        let mut sb = format!("3|{:x}", self.scale.to_bits());
+        let mut sb = format!("4|{:x}", self.scale.to_bits());
         for p in all {
             sb.push_str(&format!("|{},{}", p.lo, p.hi));
             for s in p.segs {
@@ -1425,7 +1571,7 @@ impl SyncTracker {
             return false;
         }
         let parts: Vec<&str> = state.split('|').collect();
-        if parts.len() < 3 || parts[0] != "3" {
+        if parts.len() < 3 || parts[0] != "4" {
             return false;
         }
         let Ok(bits) = u64::from_str_radix(parts[1], 16) else { return false };
@@ -1756,9 +1902,9 @@ mod tests {
             tl.put(i as i64, v);
         }
 
-        // Veštački učitaj pokvarenu v3 mapu zaglavljenu na -63960 ms
+        // Veštački učitaj pokvarenu v4 mapu zaglavljenu na -63960 ms
         let mut tr = SyncTracker::new(starts, ends);
-        let corrupted = format!("3|{:x}|0,1000,0,-63960", 1.0f64.to_bits());
+        let corrupted = format!("4|{:x}|0,1000,0,-63960", 1.0f64.to_bits());
         assert!(tr.restore(Some(&corrupted)));
         assert_eq!(tr.seg_at(10_000).unwrap().offset_ms, -63960);
 
@@ -1801,7 +1947,7 @@ mod tests {
         assert!(tr.scale_plausible(1.0, 1000, 50 * 300));
 
         // Veštački pokreni sa pogrešnom brzinom 25/23.976 -> mora da se vrati na 1.0×!
-        let bad_scale = format!("3|{:x}|0,1000,0,1000", (25.0f64 / 23.976).to_bits());
+        let bad_scale = format!("4|{:x}|0,1000,0,1000", (25.0f64 / 23.976).to_bits());
         assert!(tr.restore(Some(&bad_scale)));
         assert!((tr.scale - 25.0 / 23.976).abs() < 1e-6);
 
@@ -1918,6 +2064,69 @@ mod tests {
         assert!((tr.scale - sc).abs() < 1e-4, "očekivana brzina 25/23.976, dobijeno {}", tr.scale);
         let after = tr.seg_at(start_ms + 720_000).unwrap().offset_ms;
         assert!((after - true_off).abs() <= 150, "pomak posle akcione scene: {after} ms");
+    }
+
+    /// Dug film (30 min) sa rezom na 20:00: proverava da:
+    /// 1) `c_stay` lanac nikad ne prelazi CHAIN_COMPACT_AT (zaleđuje stari deo u `pieces`),
+    /// 2) `SpeechTimeline` oslobađa stare blokove iza pozicije gledanja (dok `filled() > 0`),
+    /// 3) pametno parkiranje se aktivira kad je sidro dokazano, budi se na `on_seek()`, i
+    /// 4) sa simuliranim parkiranjem (analiza radi samo kad `s >= park_until_ms`) i dalje bez rupe
+    ///    hvata rez na 20:00 i pamti tačan pomak na 5:00 u zamrznutom `pieces` delu!
+    #[test]
+    fn compacts_long_chain_and_parks_cleanly_then_wakes_on_seek_and_cut() {
+        let mut rng = 20261230u64;
+        let frames: i64 = 50 * 60 * 30; // 30 min
+        let cut_f: i64 = 50 * 60 * 20; // rez na 20:00 (+1.2 s -> +24.2 s)
+        let mut speech = vec![-6.0f32; frames as usize];
+        let (mut starts, mut ends) = (vec![], vec![]);
+        gen_dialogue(&mut rng, &mut speech, 0, 100, cut_f - 100, 1_200, 1.0, &mut starts, &mut ends);
+        gen_dialogue(&mut rng, &mut speech, 0, cut_f + 100, frames - 200, 24_200, 1.0, &mut starts, &mut ends);
+
+        let tl = SpeechTimeline::new();
+        let mut fed_f: i64 = 0;
+        let mut tr = SyncTracker::new(starts, ends);
+        tr.set_duration_ms(frames * 20);
+
+        let mut ever_parked = false;
+        let mut max_chain = 0usize;
+        let mut seek_tested = false;
+        let mut chunks_at_18m = usize::MAX;
+
+        for s in (0..=28 * 60 * 1000).step_by(1000) {
+            // Simuliraj AudioAnalyzer: dekodira do s + 150 s samo kad NIJE parkiran!
+            if tr.park_until_ms <= 0 || s >= tr.park_until_ms {
+                let target_f = ((s + 150_000) / 20).min(frames);
+                while fed_f < target_f {
+                    tl.put(fed_f, speech[fed_f as usize]);
+                    fed_f += 1;
+                }
+            }
+            let heard_ms = (fed_f * 20 - 1_000).max(0);
+            tr.update(&tl, s, heard_ms);
+            max_chain = max_chain.max(tr.c_blocks.len());
+
+            if s < 19 * 60 * 1000 && tr.park_until_ms > s + 30_000 {
+                ever_parked = true;
+                if !seek_tested && s >= 12 * 60 * 1000 {
+                    seek_tested = true;
+                    tr.on_seek();
+                    assert_eq!(tr.park_until_ms, 0, "on_seek mora odmah probuditi parkiranu analizu");
+                }
+            }
+            if s == 18 * 60 * 1000 {
+                chunks_at_18m = tl.chunk_count();
+                assert!(tl.filled() > 0, "filled() ne sme pasti na 0 posle oslobađanja starih blokova");
+            }
+        }
+
+        assert!(max_chain <= CHAIN_COMPACT_AT, "DP lanac nije komprimovan: {max_chain} > {CHAIN_COMPACT_AT}");
+        assert!(chunks_at_18m <= 12, "SpeechTimeline nije oslobodio stare 60 s blokove: {chunks_at_18m}");
+        assert!(ever_parked, "pametno parkiranje se nikad nije uključilo tokom 19 min stabilnog filma");
+        assert!(seek_tested, "test buđenja na seek nije pokrenut");
+        let early = tr.seg_at(5 * 60 * 1000).unwrap().offset_ms;
+        let late = tr.seg_at(26 * 60 * 1000).unwrap().offset_ms;
+        assert!((early - 1_200).abs() <= 150, "zamrznuti rani segment na 5:00 pokvaren: {early}");
+        assert!((late - 24_200).abs() <= 200, "rez na 20:00 nije uhvaćen posle parkiranja: {late}");
     }
 }
 

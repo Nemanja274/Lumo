@@ -46,6 +46,10 @@ pub struct Detail {
     ep_zone: i32,
     center_seq: i32,
     token: u64,
+    /// Aktivna pretraga za dugme „Pusti“ (automatski izbor najboljeg izvora).
+    play_best_job: u64,
+    play_best_busy: bool,
+    play_best_wait_streams: bool,
 }
 
 impl Default for Detail {
@@ -77,6 +81,9 @@ impl Default for Detail {
             ep_zone: 1,
             center_seq: 0,
             token: 0,
+            play_best_job: 0,
+            play_best_busy: false,
+            play_best_wait_streams: false,
         }
     }
 }
@@ -110,9 +117,9 @@ impl Detail {
 
     fn button_count(&self, a: &App) -> i32 {
         if local_shown(a, self) {
-            3
+            4
         } else {
-            2
+            3
         }
     }
 
@@ -234,6 +241,33 @@ fn push(a: &App) {
         }
         .into(),
     );
+    let play_label: String = if d.play_best_busy || d.play_best_wait_streams {
+        lumo_core::i18n::tr("Finding best stream…", "Tražim najbolji izvor…").into()
+    } else if d.episodic {
+        let ep = d.episodes.get(d.ep_current.max(0) as usize);
+        match ep {
+            Some(v) => {
+                let resuming = a.core.library.progress(&v.id).is_some_and(|p| p[0] > 30_000 && !is_finished(p[0], p[1]));
+                let verb = if resuming { lumo_core::i18n::tr("Resume", "Nastavi") } else { lumo_core::i18n::tr("Play", "Pusti") };
+                match (v.season, v.episode) {
+                    (Some(s), Some(e)) => format!("{verb} S{s} E{e}"),
+                    (_, Some(e)) => format!("{verb} E{e}"),
+                    _ => verb.into(),
+                }
+            }
+            None => lumo_core::i18n::tr("Play", "Pusti").into(),
+        }
+    } else {
+        let vid = if !d.movie_video_id.is_empty() { d.movie_video_id.as_str() } else { d.meta_id.as_str() };
+        let resuming = a.core.library.progress(vid).is_some_and(|p| p[0] > 30_000 && !is_finished(p[0], p[1]));
+        if resuming {
+            lumo_core::i18n::tr("Resume", "Nastavi").into()
+        } else {
+            lumo_core::i18n::tr("Play", "Pusti").into()
+        }
+    };
+    g.set_play_text(play_label.into());
+    g.set_play_busy(d.play_best_busy || d.play_best_wait_streams);
     g.set_local_shown(local_shown(a, &d));
     g.set_zone(d.zone);
     g.set_button(d.button);
@@ -473,6 +507,9 @@ pub fn closed(a: &App) {
         let mut d = a.detail.borrow_mut();
         d.streams.clear();
         d.token = 0;
+        d.play_best_job += 1;
+        d.play_best_busy = false;
+        d.play_best_wait_streams = false;
         d.meta = None;
         d.episodes.clear();
         d.seasons.clear();
@@ -535,16 +572,140 @@ pub fn dl_changed(a: &App) {
     push(a);
 }
 
-/// Novi izvori (ili stanje pretrage): prvi izvori dobijaju fokus.
+/// Novi izvori (ili stanje pretrage): prvi izvori dobijaju fokus (ili odmah pušta ako čeka Play best).
 pub fn streams_changed(a: &App, first: bool) {
-    if first {
+    let auto_pick = {
         let mut d = a.detail.borrow_mut();
-        if !d.episodic && !(d.zone == 2 && d.streams.zone == 1) {
+        if first && !d.episodic && !(d.zone == 2 && d.streams.zone == 1) {
             d.zone = 2;
             d.streams.zone = 1;
         }
+        if d.play_best_wait_streams && d.streams.count() > 0 {
+            d.play_best_wait_streams = false;
+            d.streams.best_entry(a).map(|e| (d.streams.ctx.clone(), e))
+        } else {
+            None
+        }
+    };
+    if let Some((ctx, e)) = auto_pick {
+        push(a);
+        streams::play(a, &ctx, &e, false);
+        return;
     }
     push(a);
+}
+
+/// Jedan klik na „Pusti“: automatski bira najbolji izvor (preuzeto sa diska > direktan HTTP/Debrid >
+/// najzdraviji 1080p/4K torrent) bez ručnog biranja sa liste.
+fn play_best(a: &App) {
+    let (episodic, movie_vid, ep_opt, existing_movie_best) = {
+        let mut d = a.detail.borrow_mut();
+        if d.play_best_busy {
+            return;
+        }
+        let ep = if d.episodic { d.episodes.get(d.ep_current.max(0) as usize).cloned() } else { None };
+        let best = if !d.episodic { d.streams.best_entry(a).map(|e| (d.streams.ctx.clone(), e)) } else { None };
+        if !d.episodic && best.is_none() && a.core.downloads.local_path(&d.movie_video_id).is_none() {
+            d.play_best_wait_streams = true;
+        }
+        (d.episodic, d.movie_video_id.clone(), ep, best)
+    };
+
+    if !episodic {
+        if !movie_vid.is_empty() && a.core.downloads.local_path(&movie_vid).is_some() {
+            a.detail.borrow_mut().play_best_wait_streams = false;
+            play_local(a, &movie_vid, None);
+            return;
+        }
+        if let Some((ctx, e)) = existing_movie_best {
+            streams::play(a, &ctx, &e, false);
+            return;
+        }
+        push(a);
+        a.toast(lumo_core::i18n::tr("Waiting for best stream…", "Tražim najbolji izvor…"));
+        return;
+    }
+
+    let Some(ep) = ep_opt else {
+        a.toast(lumo_core::i18n::tr("No episodes available yet.", "Epizode još nisu učitane."));
+        return;
+    };
+    if a.core.downloads.local_path(&ep.id).is_some() {
+        play_local(a, &ep.id, Some(ep.label()));
+        return;
+    }
+
+    let (ctx, job, token, pref_res) = {
+        let mut d = a.detail.borrow_mut();
+        d.play_best_job += 1;
+        d.play_best_busy = true;
+        let pref = a.stream_quality.borrow().clone();
+        (d.ctx_for(&ep.id, Some(ep.label())), d.play_best_job, d.token, pref)
+    };
+    push(a);
+
+    let core = a.core.clone();
+    let (t, vid) = (ctx.type_.clone(), ctx.video_id.clone());
+    spawn(
+        lumo_core::pool::bg(),
+        move || {
+            let addons = lumo_core::addon::api::stream_addons(&core.store, &t, &vid);
+            if addons.is_empty() {
+                return None;
+            }
+            let total = addons.len();
+            let rx = lumo_core::addon::api::streams(addons, &t, &vid);
+            let hidden = core.prefs.hidden_qualities();
+            let low = lumo_core::prefs::is_low_ram_android();
+            let pref = if pref_res.is_empty() { None } else { Some(pref_res.as_str()) };
+            let mut all: Vec<lumo_core::addon::Stream> = vec![];
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+            let mut got = 0usize;
+            while got < total {
+                let rem = deadline.saturating_duration_since(std::time::Instant::now());
+                if rem.is_zero() {
+                    break;
+                }
+                match rx.recv_timeout(rem) {
+                    Ok(b) => {
+                        got += 1;
+                        all.extend(b.streams);
+                        // Kad imamo bar jedan direktan HTTP/Debrid ili dobar izvor posle 2 s, kreći odmah!
+                        if all.iter().any(|s| s.url.is_some() && !s.is_torrent() && lumo_core::quality::allowed(s, &hidden)) {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            lumo_core::quality::pick_best_stream(&all, &hidden, pref, low).cloned()
+        },
+        move |picked| {
+            let a = app();
+            let valid = {
+                let mut d = a.detail.borrow_mut();
+                if d.token != token || d.play_best_job != job {
+                    return;
+                }
+                d.play_best_busy = false;
+                true
+            };
+            push(&a);
+            if !valid {
+                return;
+            }
+            match picked {
+                Some(s) => {
+                    let act = playback::play_action(&a.core, &ctx, &s, false);
+                    playback::run_action(&a, &ctx, act);
+                }
+                None => {
+                    a.toast(lumo_core::i18n::tr("No matching stream found — opening list.", "Nije pronađen izvor — otvaram listu."));
+                    streams::open(&a, ctx);
+                }
+            }
+        },
+    );
 }
 
 // --- akcije --------------------------------------------------------------------------------------
@@ -691,9 +852,10 @@ fn focus_right(d: &mut Detail) -> bool {
 
 fn click_button(a: &App, b: i32) {
     match b {
-        0 => toggle_watchlist(a),
-        1 => toggle_watched(a),
-        2 => {
+        0 => play_best(a),
+        1 => toggle_watchlist(a),
+        2 => toggle_watched(a),
+        3 => {
             let vid = a.detail.borrow().movie_video_id.clone();
             play_local(a, &vid, None);
         }
@@ -729,14 +891,28 @@ pub fn key(a: &App, k: KeyIn) -> bool {
             match k.k {
                 K::Left => d.button = (d.button - 1).max(0),
                 K::Right => {
-                    if d.button + 1 < n {
+                    if d.button == 0 {
+                        if !focus_right(&mut d) && n > 1 {
+                            d.button = 1;
+                        }
+                    } else if d.button + 1 < n {
                         d.button += 1;
                     } else if !focus_right(&mut d) {
                         // desno još nema ništa
                     }
                 }
-                K::Up => d.zone = 0,
-                K::Down => {}
+                K::Up => {
+                    if d.button == 0 {
+                        d.zone = 0;
+                    } else {
+                        d.button = 0;
+                    }
+                }
+                K::Down => {
+                    if d.button == 0 && n > 1 {
+                        d.button = 1;
+                    }
+                }
                 K::Ok | K::Space => {
                     let b = d.button;
                     drop(d);
@@ -877,12 +1053,21 @@ fn key_episodes(a: &App, k: KeyIn) -> bool {
 pub fn bind(ui: &MainWindow) {
     let g = ui.global::<DetailState>();
     g.on_back(|| app().back());
-    g.on_toggle_watchlist(|| {
+    g.on_play_best(|| {
         let a = app();
         {
             let mut d = a.detail.borrow_mut();
             d.zone = 1;
             d.button = 0;
+        }
+        play_best(&a);
+    });
+    g.on_toggle_watchlist(|| {
+        let a = app();
+        {
+            let mut d = a.detail.borrow_mut();
+            d.zone = 1;
+            d.button = 1;
         }
         toggle_watchlist(&a);
     });
@@ -891,7 +1076,7 @@ pub fn bind(ui: &MainWindow) {
         {
             let mut d = a.detail.borrow_mut();
             d.zone = 1;
-            d.button = 1;
+            d.button = 2;
         }
         toggle_watched(&a);
         push(&a);

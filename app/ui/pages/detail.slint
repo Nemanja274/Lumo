@@ -20,6 +20,8 @@ export global DetailState {
     in property <bool> episodic;
     in property <string> wl-text;
     in property <string> watched-text;
+    in property <string> play-text;
+    in property <bool> play-busy;
     in property <bool> local-shown;
     // 0 nazad, 1 dugmad, 2 desno (izvori / epizode)
     in property <int> zone;
@@ -41,6 +43,7 @@ export global DetailState {
     in property <int> episode-current;
     in property <int> center-seq;
     callback back();
+    callback play-best();
     callback toggle-watchlist();
     callback toggle-watched();
     callback play-local();
@@ -58,27 +61,37 @@ export global DetailState {
 component LocalButton inherits TvButton {
     text: Tr.t("Play downloaded", "Pusti preuzeto");
     icon: Icons.download-done;
-    focused: DetailState.zone == 1 && DetailState.button == 2;
+    focused: DetailState.zone == 1 && DetailState.button == 3;
     clicked => { DetailState.play-local(); }
 }
 
-// Dugmad ispod naslova. Treće ("Pusti preuzeto") prelazi u drugi red kad ne staje u širinu
-// kolone (TV 960 dp, telefon, uzan prozor) umesto da se odseče; fokus (indeksi 0–2) je isti.
+// Dugmad ispod naslova: primarno "Play" dugme (automatski najbolji izvor) + Moja lista / Odgledano / Preuzeto.
 component Buttons inherits VerticalLayout {
     in property <length> avail;
     property <bool> local: DetailState.local-shown && !DetailState.episodic;
     property <length> gap: Theme.dp(10);
     // prirodna širina trećeg dugmeta: tekst + ikona 20 + razmak 8 + ivice 40 (kao u TvButton-u)
     property <bool> wrap: root.local
-        && b0.preferred-width + b1.preferred-width + measure.preferred-width + Theme.dp(68) + 2 * root.gap > root.avail;
+        && b1.preferred-width + b2.preferred-width + measure.preferred-width + Theme.dp(68) + 2 * root.gap > root.avail;
     spacing: root.gap;
     alignment: start;
     HorizontalLayout {
         spacing: root.gap;
         alignment: start;
-        b0 := TvButton {
-            text: DetailState.wl-text;
+        TvButton {
+            text: DetailState.play-text;
+            icon: Icons.play;
+            primary: true;
             focused: DetailState.zone == 1 && DetailState.button == 0;
+            clicked => { DetailState.play-best(); }
+        }
+    }
+    HorizontalLayout {
+        spacing: root.gap;
+        alignment: start;
+        b1 := TvButton {
+            text: DetailState.wl-text;
+            focused: DetailState.zone == 1 && DetailState.button == 1;
             clicked => { DetailState.toggle-watchlist(); }
             // samo za merenje teksta trećeg dugmeta (ne crta se)
             measure := Text {
@@ -87,9 +100,9 @@ component Buttons inherits VerticalLayout {
                 visible: false;
             }
         }
-        b1 := TvButton {
+        b2 := TvButton {
             text: DetailState.watched-text;
-            focused: DetailState.zone == 1 && DetailState.button == 1;
+            focused: DetailState.zone == 1 && DetailState.button == 2;
             clicked => { DetailState.toggle-watched(); }
         }
         if root.local && !root.wrap: LocalButton { }

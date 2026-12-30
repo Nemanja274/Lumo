@@ -40,6 +40,13 @@ export global PlayerState {
     in property <int> sub-style-focus;
     in property <bool> has-next;
     in property <bool> has-episodes;
+    in property <int> seek-step-secs: 10;
+    in property <bool> next-prompt-visible;
+    in property <string> next-prompt-title;
+    in property <string> next-prompt-label;
+    in property <float> next-prompt-progress: -1;
+    in property <bool> stats-overlay-open;
+    in property <string> stats-overlay-text;
     in property <int> volume: 100;
     in property <bool> muted;
     in property <bool> external-mode;
@@ -75,6 +82,8 @@ export global PlayerState {
     callback toggle-fullscreen();
     callback show-episodes();
     callback next();
+    callback dismiss-next-prompt();
+    callback close-stats-overlay();
     callback skip-intro();
     callback set-volume(int);
     callback toggle-mute();
@@ -475,9 +484,9 @@ export component PlayerPage inherits FocusScope {
             PlayerRound {
                 y: (parent.height - self.height) / 2;
                 icon: Icons.replay;
-                label: "10";
+                label: PlayerState.seek-step-secs + "";
                 focused: PlayerState.focus == 2;
-                clicked => { PlayerState.scrub(-10000); }
+                clicked => { PlayerState.scrub(-PlayerState.seek-step-secs * 1000); }
             }
             PlayerRound {
                 width: Theme.dp(76);
@@ -491,9 +500,9 @@ export component PlayerPage inherits FocusScope {
             PlayerRound {
                 y: (parent.height - self.height) / 2;
                 icon: Icons.forward;
-                label: "10";
+                label: PlayerState.seek-step-secs + "";
                 focused: PlayerState.focus == 4;
-                clicked => { PlayerState.scrub(10000); }
+                clicked => { PlayerState.scrub(PlayerState.seek-step-secs * 1000); }
             }
         }
 
@@ -652,6 +661,171 @@ export component PlayerPage inherits FocusScope {
         skip-ta := TouchArea {
             mouse-cursor: PlayerState.cursor-hidden ? MouseCursor.none : MouseCursor.pointer;
             clicked => { PlayerState.skip-intro(); }
+        }
+    }
+
+    // ---------------------------------------------------------------- sledeća epizoda (odbrojavanje)
+    if PlayerState.next-prompt-visible && !PlayerState.skip-visible && !PlayerState.episodes-open && !PlayerState.sub-style-open: next-card := Rectangle {
+        width: min(max(Theme.dp(336), next-title.preferred-width + Theme.dp(36)), min(Theme.dp(420), root.width - root.gutter * 2));
+        height: next-col.preferred-height;
+        x: root.width - self.width - root.gutter;
+        property <length> bm: PlayerState.controls-visible ? bottom-col.preferred-height + Theme.dp(28) : Theme.dp(32);
+        animate bm { duration: Theme.ultra ? 0ms : 150ms; }
+        y: root.height - self.height - self.bm;
+        border-radius: Theme.dp(16);
+        background: #0F1420F2;
+        border-width: 1px;
+        border-color: #FFFFFF26;
+        TouchArea { }
+        next-col := VerticalLayout {
+            width: parent.width;
+            height: self.preferred-height;
+            padding-left: Theme.dp(16);
+            padding-right: Theme.dp(16);
+            padding-top: Theme.dp(14);
+            padding-bottom: Theme.dp(14);
+            spacing: Theme.dp(12);
+            VerticalLayout {
+                spacing: Theme.dp(3);
+                Text {
+                    text: Tr.t("UP NEXT", "SLEDEĆA EPIZODA");
+                    color: Theme.accent;
+                    font-size: Theme.sp(11.5);
+                    font-weight: 700;
+                    letter-spacing: 0.8px;
+                }
+                next-title := Text {
+                    text: PlayerState.next-prompt-title;
+                    color: Theme.text;
+                    font-size: Theme.sp(15);
+                    font-weight: 600;
+                    overflow: elide;
+                }
+            }
+            if PlayerState.next-prompt-progress >= 0: Rectangle {
+                height: Theme.dp(3);
+                border-radius: self.height / 2;
+                background: #FFFFFF1E;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    height: parent.height;
+                    width: parent.width * max(0, min(1, PlayerState.next-prompt-progress));
+                    border-radius: self.height / 2;
+                    background: Theme.accent;
+                    animate width { duration: Theme.ultra ? 0ms : 900ms; easing: linear; }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.dp(10);
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: Theme.dp(38);
+                    border-radius: Theme.dp(19);
+                    background: np-play-ta.pressed ? #E59B2E : (np-play-ta.has-hover ? #FFC466 : Theme.accent);
+                    animate background { duration: Theme.anim; }
+                    HorizontalLayout {
+                        width: parent.width;
+                        height: parent.height;
+                        alignment: center;
+                        spacing: Theme.dp(6);
+                        padding-left: Theme.dp(14);
+                        padding-right: Theme.dp(14);
+                        Icon {
+                            y: (parent.height - self.height) / 2;
+                            width: Theme.dp(18);
+                            height: self.width;
+                            path: Icons.next;
+                            color: Theme.accent-ink;
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            text: PlayerState.next-prompt-label;
+                            color: Theme.accent-ink;
+                            font-size: Theme.sp(14);
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                    }
+                    np-play-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { PlayerState.next(); }
+                    }
+                }
+                Rectangle {
+                    width: max(Theme.dp(88), np-cancel-txt.preferred-width + Theme.dp(28));
+                    height: Theme.dp(38);
+                    border-radius: Theme.dp(19);
+                    background: np-cancel-ta.pressed ? #FFFFFF36 : (np-cancel-ta.has-hover ? #FFFFFF28 : #FFFFFF18);
+                    animate background { duration: Theme.anim; }
+                    np-cancel-txt := Text {
+                        text: Tr.t("Cancel", "Otkaži");
+                        color: Theme.text;
+                        font-size: Theme.sp(13.5);
+                        font-weight: 600;
+                    }
+                    np-cancel-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { PlayerState.dismiss-next-prompt(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- statistika plejera (taster I / meni)
+    if PlayerState.stats-overlay-open: Rectangle {
+        x: root.gutter;
+        y: PlayerState.controls-visible ? Theme.dp(92) : Theme.dp(20);
+        width: min(max(stats-ov-txt.preferred-width + Theme.dp(32), Theme.dp(280)), root.width - root.gutter * 2);
+        height: stats-ov-col.preferred-height;
+        border-radius: Theme.dp(12);
+        background: #0B0F1AE6;
+        border-width: 1px;
+        border-color: #FFFFFF22;
+        TouchArea { }
+        stats-ov-col := VerticalLayout {
+            width: parent.width;
+            height: self.preferred-height;
+            padding-left: Theme.dp(14);
+            padding-right: Theme.dp(14);
+            padding-top: Theme.dp(10);
+            padding-bottom: Theme.dp(12);
+            spacing: Theme.dp(6);
+            HorizontalLayout {
+                height: Theme.dp(24);
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: Tr.t("Playback stats", "Statistika plejera");
+                    color: Theme.accent;
+                    font-size: Theme.sp(13.5);
+                    font-weight: 700;
+                }
+                Rectangle {
+                    width: Theme.dp(24);
+                    height: Theme.dp(24);
+                    border-radius: Theme.dp(6);
+                    background: st-close-ta.has-hover ? #FFFFFF24 : transparent;
+                    Icon {
+                        width: Theme.dp(16);
+                        height: self.width;
+                        path: Icons.close;
+                        color: Theme.text2;
+                    }
+                    st-close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { PlayerState.close-stats-overlay(); }
+                    }
+                }
+            }
+            stats-ov-txt := Text {
+                text: PlayerState.stats-overlay-text;
+                color: #E2E8F4;
+                font-size: Theme.sp(12.5);
+                wrap: word-wrap;
+            }
         }
     }
 

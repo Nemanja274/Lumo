@@ -4,7 +4,7 @@
 //! verzija raste tako da Slint i Skia oslobode stare bafere.
 
 use parking_lot::{Condvar, Mutex};
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -163,10 +163,32 @@ fn start_workers() {
     } else if cfg!(target_os = "android") {
         (2, 512 * 1024)
     } else {
-        (6, 1 << 20)
+        (4, 1 << 20)
     };
     for i in 0..n {
         let _ = std::thread::Builder::new().name(format!("lumo-img-{i}")).stack_size(stack).spawn(worker);
+    }
+}
+
+enum Decoded {
+    Rgb(SharedPixelBuffer<Rgb8Pixel>),
+    Rgba(SharedPixelBuffer<Rgba8Pixel>),
+}
+
+impl Decoded {
+    fn into_image_and_meta(self) -> (Image, u32, usize) {
+        match self {
+            Decoded::Rgb(buf) => {
+                let w = buf.width();
+                let bytes = w as usize * buf.height() as usize * 3;
+                (Image::from_rgb8(buf), w, bytes)
+            }
+            Decoded::Rgba(buf) => {
+                let w = buf.width();
+                let bytes = w as usize * buf.height() as usize * 4;
+                (Image::from_rgba8(buf), w, bytes)
+            }
+        }
     }
 }
 
@@ -193,10 +215,9 @@ fn worker() {
                 return;
             }
             match res {
-                Some((buf, src_w, src_h)) => {
-                    let bytes = buf.width() as usize * buf.height() as usize * 4;
-                    let scale = buf.width() as f64 / src_w.max(1) as f64;
-                    let img = Image::from_rgba8(buf);
+                Some((decoded, src_w, src_h)) => {
+                    let (img, w, bytes) = decoded.into_image_and_meta();
+                    let scale = w as f64 / src_w.max(1) as f64;
                     g.tick += 1;
                     let used = g.tick;
                     if let Some(old) = g.cache.insert(url, Entry { img, bytes, used, src_w, src_h, scale }) {
@@ -227,12 +248,20 @@ fn cover_scale(sw: u32, sh: u32, w: u32, h: u32) -> f64 {
 /// Podizanje URL-ova poznatih servisa (metahub.space, TMDB, IMDb/Amazon) na najviši kvalitet,
 /// uz automatski fallback na srednju i originalnu adresu ako veća slika ne postoji.
 fn candidate_urls(url: &str, req_w: u32, req_h: u32) -> Vec<String> {
+    candidate_urls_for(url, req_w, req_h, lumo_core::prefs::is_low_ram_android())
+}
+
+fn candidate_urls_for(url: &str, req_w: u32, req_h: u32, low_ram: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(3);
     let mut push_unique = |s: String| {
         if !s.is_empty() && !out.contains(&s) {
             out.push(s);
         }
     };
+    let req_max = req_w.max(req_h);
+    // Na slabom Androidu za male kartice (<= 420 px) traži najbližu oštru rezoluciju (500–600 px > 420 px):
+    // vizuelno 100% jednako oštro na ekranu, a ~2,5–3× manji privremeni RAM/CPU pri dekodiranju.
+    let compact_card = low_ram && req_max > 0 && req_max <= 420;
 
     if url.contains("metahub.space/") {
         if url.contains("/poster/small/") {
@@ -252,10 +281,16 @@ fn candidate_urls(url: &str, req_w: u32, req_h: u32) -> Vec<String> {
     } else if url.contains("image.tmdb.org/t/p/") {
         for small in ["/w92/", "/w154/", "/w185/", "/w300/", "/w342/", "/w500/"] {
             if url.contains(small) {
-                if req_w.max(req_h) > 780 {
-                    push_unique(url.replacen(small, "/w1280/", 1));
+                if compact_card {
+                    if small != "/w500/" {
+                        push_unique(url.replacen(small, "/w500/", 1));
+                    }
+                } else {
+                    if req_max > 780 {
+                        push_unique(url.replacen(small, "/w1280/", 1));
+                    }
+                    push_unique(url.replacen(small, "/w780/", 1));
                 }
-                push_unique(url.replacen(small, "/w780/", 1));
                 break;
             }
         }
@@ -266,7 +301,13 @@ fn candidate_urls(url: &str, req_w: u32, req_h: u32) -> Vec<String> {
                 let params = &tail[..dot_rel];
                 let ext = &tail[dot_rel..];
                 if !params.is_empty() && !params.contains("SX1000") && !params.contains("SY1000") && !params.contains("UX1000") {
-                    push_unique(format!("{}._V1_SX1000{}", &url[..v1_pos], ext));
+                    if compact_card {
+                        if !params.contains("SX600") && !params.contains("SY600") && !params.contains("UX600") {
+                            push_unique(format!("{}._V1_SX600{}", &url[..v1_pos], ext));
+                        }
+                    } else {
+                        push_unique(format!("{}._V1_SX1000{}", &url[..v1_pos], ext));
+                    }
                 }
             }
         }
@@ -277,24 +318,54 @@ fn candidate_urls(url: &str, req_w: u32, req_h: u32) -> Vec<String> {
 }
 
 /// Preuzimanje + dekodiranje + smanjenje tako da slika pokrije okvir (odnos stranica izvora ostaje;
-/// višak seče `image-fit: cover` pri crtanju). Ista slika tako služi za svaki oblik okvira — poster
-/// koji je negde i pozadina ne ostaje isečen za drugi oblik. Vraća i veličinu izvora.
-fn load(url: &str, w: u32, h: u32) -> Option<(SharedPixelBuffer<Rgba8Pixel>, u32, u32)> {
-    let img = if let Some(p) = url.strip_prefix("file://") {
+/// višak seče `image-fit: cover` pri crtanju). Neprozirne slike (JPEG i sl.) čuvamo u RGB8 (25% manje
+/// RAM-a i 25% brži resize bez ikakve vizuelne razlike), a slike sa providnošću u RGBA8.
+fn load(url: &str, w: u32, h: u32) -> Option<(Decoded, u32, u32)> {
+    let dyn_img = if let Some(p) = url.strip_prefix("file://") {
         let data = std::fs::read(p).ok()?;
-        image::load_from_memory(&data).ok()?.to_rgba8()
+        image::load_from_memory(&data).ok()?
     } else {
         let mut decoded = None;
         for cand in candidate_urls(url, w, h) {
             if let Ok(data) = lumo_core::http::get_bytes(&cand, 20_000, 12 << 20, &[], true) {
                 if let Ok(im) = image::load_from_memory(&data) {
-                    decoded = Some(im.to_rgba8());
+                    decoded = Some(im);
                     break;
                 }
             }
         }
         decoded?
     };
+    // Desktop (FemtoVG) koristi RGB8 direktno (25% manje RAM-a i brži resize za neprozirne slike);
+    // Android (Skia) ne podržava 3-bajtni RGB888 i interno bi pravio dodatnu RGBA8 kopiju, pa na
+    // Androidu uvek čuvamo zero-copy RGBA8.
+    let use_rgb8 = !cfg!(target_os = "android") && !dyn_img.color().has_alpha();
+    let filter = if lumo_core::prefs::is_low_ram_android() {
+        fast_image_resize::FilterType::CatmullRom
+    } else {
+        fast_image_resize::FilterType::Lanczos3
+    };
+    let opts = fast_image_resize::ResizeOptions::new().resize_alg(fast_image_resize::ResizeAlg::Convolution(filter));
+
+    if use_rgb8 {
+        let img = dyn_img.to_rgb8();
+        let (sw, sh) = img.dimensions();
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let s = cover_scale(sw, sh, w, h);
+        let tw = ((sw as f64 * s).round() as u32).clamp(1, sw);
+        let th = ((sh as f64 * s).round() as u32).clamp(1, sh);
+        if tw == sw && th == sh {
+            return Some((Decoded::Rgb(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(img.as_raw(), sw, sh)), sw, sh));
+        }
+        let src = fast_image_resize::images::Image::from_vec_u8(sw, sh, img.into_raw(), fast_image_resize::PixelType::U8x3).ok()?;
+        let mut dst = fast_image_resize::images::Image::new(tw, th, fast_image_resize::PixelType::U8x3);
+        fast_image_resize::Resizer::new().resize(&src, &mut dst, &opts).ok()?;
+        return Some((Decoded::Rgb(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(dst.buffer(), tw, th)), sw, sh));
+    }
+
+    let img = dyn_img.to_rgba8();
     let (sw, sh) = img.dimensions();
     if sw == 0 || sh == 0 {
         return None;
@@ -303,20 +374,12 @@ fn load(url: &str, w: u32, h: u32) -> Option<(SharedPixelBuffer<Rgba8Pixel>, u32
     let tw = ((sw as f64 * s).round() as u32).clamp(1, sw);
     let th = ((sh as f64 * s).round() as u32).clamp(1, sh);
     if tw == sw && th == sh {
-        // ne uvećava se i ne menja: izvorna veličina
-        return Some((SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(img.as_raw(), sw, sh), sw, sh));
+        return Some((Decoded::Rgba(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(img.as_raw(), sw, sh)), sw, sh));
     }
     let src = fast_image_resize::images::Image::from_vec_u8(sw, sh, img.into_raw(), fast_image_resize::PixelType::U8x4).ok()?;
     let mut dst = fast_image_resize::images::Image::new(tw, th, fast_image_resize::PixelType::U8x4);
-    let filter = if lumo_core::prefs::is_low_ram_android() {
-        fast_image_resize::FilterType::CatmullRom
-    } else {
-        fast_image_resize::FilterType::Lanczos3
-    };
-    let opts = fast_image_resize::ResizeOptions::new()
-        .resize_alg(fast_image_resize::ResizeAlg::Convolution(filter));
     fast_image_resize::Resizer::new().resize(&src, &mut dst, &opts).ok()?;
-    Some((SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(dst.buffer(), tw, th), sw, sh))
+    Some((Decoded::Rgba(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(dst.buffer(), tw, th)), sw, sh))
 }
 
 impl Images {
@@ -448,13 +511,14 @@ impl Images {
 #[allow(dead_code)]
 fn _assert_send() {
     fn s<T: Send>() {}
+    s::<SharedPixelBuffer<Rgb8Pixel>>();
     s::<SharedPixelBuffer<Rgba8Pixel>>();
     let _ = Arc::new(0);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::candidate_urls;
+    use super::{candidate_urls, candidate_urls_for, load, Decoded};
 
     #[test]
     fn upgrades_metahub_posters_and_backgrounds() {
@@ -509,5 +573,32 @@ mod tests {
                 "https://m.media-amazon.com/images/M/MV5B._V1_SX300.jpg",
             ]
         );
+    }
+
+    #[test]
+    fn low_ram_compact_card_urls_and_rgb_vs_rgba_decode() {
+        let t_small = candidate_urls_for("https://image.tmdb.org/t/p/w185/abc.jpg", 220, 330, true);
+        assert_eq!(t_small, vec!["https://image.tmdb.org/t/p/w500/abc.jpg", "https://image.tmdb.org/t/p/w185/abc.jpg"]);
+        let t_big = candidate_urls_for("https://image.tmdb.org/t/p/w185/abc.jpg", 768, 432, true);
+        assert_eq!(t_big, vec!["https://image.tmdb.org/t/p/w780/abc.jpg", "https://image.tmdb.org/t/p/w185/abc.jpg"]);
+        let im_small = candidate_urls_for("https://m.media-amazon.com/images/M/MV5B._V1_SX300.jpg", 220, 330, true);
+        assert_eq!(im_small, vec!["https://m.media-amazon.com/images/M/MV5B._V1_SX600.jpg", "https://m.media-amazon.com/images/M/MV5B._V1_SX300.jpg"]);
+
+        let dir = std::env::temp_dir().join(format!("lumo-img-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let rgb_path = dir.join("opaque.png");
+        let rgba_path = dir.join("alpha.png");
+        image::RgbImage::from_pixel(64, 96, image::Rgb([12, 34, 56])).save(&rgb_path).unwrap();
+        image::RgbaImage::from_pixel(64, 96, image::Rgba([12, 34, 56, 128])).save(&rgba_path).unwrap();
+
+        let (dec_rgb, sw, sh) = load(&format!("file://{}", rgb_path.display()), 32, 48).unwrap();
+        assert_eq!((sw, sh), (64, 96));
+        assert!(matches!(dec_rgb, Decoded::Rgb(ref b) if b.width() == 32 && b.height() == 48));
+
+        let (dec_rgba, sw2, sh2) = load(&format!("file://{}", rgba_path.display()), 32, 48).unwrap();
+        assert_eq!((sw2, sh2), (64, 96));
+        assert!(matches!(dec_rgba, Decoded::Rgba(ref b) if b.width() == 32 && b.height() == 48));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

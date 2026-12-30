@@ -871,9 +871,7 @@ pub fn start(ui: &MainWindow, core: Arc<Core>) -> Rc<App> {
     // Android: dodir na obaveštenje pre nego što je aplikacija bila pokrenuta
     #[cfg(target_os = "android")]
     slint::Timer::single_shot(Duration::from_millis(0), crate::android::open_pending);
-    // Na računaru: mpv i video izlaz unapred; na Androidu tek pri puštanju ugrađenim plejerom (štedi ~30+ MB RAM-a)
-    #[cfg(not(target_os = "android"))]
-    slint::Timer::single_shot(Duration::from_millis(1500), || crate::player::controller::with_player(|p| p.warm_up()));
+    // libmpv se na svim platformama podiže lenjo tek pri otvaranju plejera (štedi ~40–70 MB RAM-a na Home ekranu).
     a
 }
 

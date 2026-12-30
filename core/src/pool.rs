@@ -12,13 +12,9 @@ pub struct Pool {
 impl Pool {
     pub fn new(threads: usize, name: &str) -> Pool {
         let (tx, rx) = unbounded::<Job>();
-        let stack = if crate::prefs::is_low_ram_android() {
-            256 * 1024
-        } else if cfg!(target_os = "android") {
-            384 * 1024
-        } else {
-            512 * 1024
-        };
+        // 512 KB stek na svim platformama (Linux alocira fizičke stranice tek po potrebi,
+        // a SyncTracker + realfft na 32-bitnom Androidu ne smeju da udare u 256 KB granicu).
+        let stack = 512 * 1024;
         for i in 0..threads.max(1) {
             let rx = rx.clone();
             let _ = std::thread::Builder::new()
@@ -52,13 +48,7 @@ impl Pool {
 pub fn net() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
     P.get_or_init(|| {
-        let n = if crate::prefs::is_low_ram_android() {
-            4
-        } else if cfg!(target_os = "android") {
-            6
-        } else {
-            12
-        };
+        let n = if cfg!(target_os = "android") { 4 } else { 6 };
         Pool::new(n, "addon-net")
     })
 }
@@ -67,13 +57,7 @@ pub fn net() -> &'static Pool {
 pub fn bg() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
     P.get_or_init(|| {
-        let n = if crate::prefs::is_low_ram_android() {
-            2
-        } else if cfg!(target_os = "android") {
-            3
-        } else {
-            6
-        };
+        let n = if cfg!(target_os = "android") { 2 } else { 3 };
         Pool::new(n, "lumo-bg")
     })
 }

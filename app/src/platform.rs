@@ -27,6 +27,12 @@ pub fn torrent_service(on: bool) {
     let _ = on;
 }
 
+/// Android: traži od Bionic alokatora da odmah vrati oslobođene memorijske stranice sistemu.
+pub fn purge_allocator() {
+    #[cfg(target_os = "android")]
+    crate::android::purge_allocator();
+}
+
 /// Otvara folder u menadžeru fajlova; `select` = fajl koji treba označiti (Windows Explorer).
 pub fn open_folder(dir: &Path, select: Option<&Path>) -> bool {
     #[cfg(windows)]

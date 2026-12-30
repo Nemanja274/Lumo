@@ -76,6 +76,13 @@ pub fn push(p: &Player) {
     g.set_stats_text(p.stats.as_str().into());
     g.set_has_next(p.has_next);
     g.set_has_episodes(p.has_episodes);
+    g.set_seek_step_secs(p.core.prefs.seek_step_secs() as i32);
+    g.set_next_prompt_visible(p.next_prompt_visible);
+    g.set_next_prompt_title(p.next_prompt_title.as_str().into());
+    g.set_next_prompt_label(p.next_prompt_label.as_str().into());
+    g.set_next_prompt_progress(p.next_prompt_progress);
+    g.set_stats_overlay_open(p.stats_overlay_open);
+    g.set_stats_overlay_text(p.stats_overlay_text.as_str().into());
     g.set_volume(p.volume as i32);
     g.set_muted(p.muted);
     g.set_external_mode(p.external_mode);
@@ -113,6 +120,22 @@ pub fn push_intro(p: &Player) {
     g.set_intro_end(p.intro_b);
     g.set_skip_visible(p.skip_visible);
     g.set_focus(p.focus.code());
+}
+
+pub fn push_next_prompt(p: &Player) {
+    let Some(ui) = ui_of(p) else { return };
+    let g = ui.global::<PlayerState>();
+    g.set_next_prompt_visible(p.next_prompt_visible);
+    g.set_next_prompt_title(p.next_prompt_title.as_str().into());
+    g.set_next_prompt_label(p.next_prompt_label.as_str().into());
+    g.set_next_prompt_progress(p.next_prompt_progress);
+}
+
+pub fn push_stats_overlay(p: &Player) {
+    let Some(ui) = ui_of(p) else { return };
+    let g = ui.global::<PlayerState>();
+    g.set_stats_overlay_open(p.stats_overlay_open);
+    g.set_stats_overlay_text(p.stats_overlay_text.as_str().into());
 }
 
 fn parse_color(c: &str) -> Option<slint::Color> {
@@ -636,13 +659,22 @@ pub fn media_key(a: &App, code: i32) {
             p.pause();
             show_controls(p);
         }
-        // KEYCODE_MEDIA_FAST_FORWARD, _REWIND
+        // KEYCODE_MEDIA_FAST_FORWARD, _REWIND, _PREVIOUS
         90 => p.scrub(30_000, true),
-        89 => p.scrub(-30_000, true),
+        89 | 88 => p.scrub(-30_000, true),
         // KEYCODE_MEDIA_NEXT
         87 => p.play_next(),
-        // KEYCODE_CAPTIONS
-        175 => p.show_subtitle_menu(),
+        // KEYCODE_CAPTIONS / KEYCODE_PROG_RED
+        175 | 183 => p.show_subtitle_menu(),
+        // KEYCODE_PROG_GREEN: Audio / EQ meni
+        184 => p.show_audio_menu(),
+        // KEYCODE_PROG_YELLOW: Prikaz (Aspect ratio)
+        185 => {
+            p.cycle_resize();
+            schedule_hide(p);
+        }
+        // KEYCODE_INFO / KEYCODE_PROG_BLUE: Statistika plejera
+        165 | 186 => p.toggle_stats_overlay(),
         _ => {}
     });
 }
@@ -692,19 +724,20 @@ fn toggle_fullscreen(p: &mut Player) {
     push(p);
 }
 
-fn step(repeat: i32) -> i64 {
+fn step(base_secs: i64, repeat: i32) -> i64 {
+    let base_ms = base_secs.clamp(5, 60) * 1000;
     if repeat > 20 {
-        60_000
+        (base_ms * 6).min(120_000)
     } else if repeat > 6 {
-        30_000
+        (base_ms * 3).min(60_000)
     } else {
-        10_000
+        base_ms
     }
 }
 
 fn key_scrub(p: &mut Player, dir: i64, is_repeat: bool) {
     p.repeat_count = if is_repeat { p.repeat_count + 1 } else { 0 };
-    let d = dir * step(p.repeat_count);
+    let d = dir * step(p.core.prefs.seek_step_secs(), p.repeat_count);
     p.scrub(d, true);
 }
 
@@ -918,7 +951,8 @@ fn control_key(p: &mut Player, k: &KeyIn) -> Option<()> {
         (Focus::Rew | Focus::Play | Focus::Fwd, K::Down) => Focus::Seek,
         (Focus::Rew | Focus::Play | Focus::Fwd, K::Up) => Focus::Back,
         (Focus::Rew, K::Ok) => {
-            p.scrub(-10_000, false);
+            let d = p.core.prefs.seek_step_secs() * 1000;
+            p.scrub(-d, false);
             schedule_hide(p);
             return Some(());
         }
@@ -931,7 +965,8 @@ fn control_key(p: &mut Player, k: &KeyIn) -> Option<()> {
         }
         (Focus::Fwd, K::Left) => Focus::Play,
         (Focus::Fwd, K::Ok) => {
-            p.scrub(10_000, false);
+            let d = p.core.prefs.seek_step_secs() * 1000;
+            p.scrub(d, false);
             schedule_hide(p);
             return Some(());
         }
@@ -1055,6 +1090,14 @@ pub fn key(a: &App, k: KeyIn) -> bool {
             p.show_audio_menu();
             return true;
         }
+        if ch == Some('i') {
+            p.toggle_stats_overlay();
+            return true;
+        }
+        if ch == Some('r') {
+            p.cycle_resize();
+            return true;
+        }
         if ch == Some('e') && p.has_episodes {
             p.show_episodes();
             return true;
@@ -1080,6 +1123,14 @@ pub fn key(a: &App, k: KeyIn) -> bool {
             return true;
         }
         if k.k == K::Back && k.esc {
+            if p.stats_overlay_open {
+                p.close_stats_overlay();
+                return true;
+            }
+            if p.next_prompt_visible && !p.controls_visible {
+                p.dismiss_next_prompt();
+                return true;
+            }
             let fs = ui_of(p).is_some_and(|u| u.window().is_fullscreen());
             if fs && !cfg!(target_os = "android") {
                 toggle_fullscreen(p);
@@ -1093,6 +1144,14 @@ pub fn key(a: &App, k: KeyIn) -> bool {
             return true;
         }
         if matches!(k.k, K::Back | K::Backspace) {
+            if p.stats_overlay_open {
+                p.close_stats_overlay();
+                return true;
+            }
+            if p.next_prompt_visible && !p.controls_visible {
+                p.dismiss_next_prompt();
+                return true;
+            }
             if !handle_back(p) {
                 super::controller::request_close();
             }
@@ -1105,9 +1164,11 @@ pub fn key(a: &App, k: KeyIn) -> bool {
                     return true;
                 }
                 K::Ok => {
-                    // dok traje uvod, OK preskače uvod (dugme je istaknuto); inače pauza
+                    // dok traje uvod, OK preskače uvod; pred kraj epizode pokreće sledeću; inače pauza
                     if p.skip_visible {
                         p.skip_intro();
+                    } else if p.next_prompt_visible {
+                        p.play_next();
                     } else {
                         p.toggle_play();
                         show_controls(p);
@@ -1286,6 +1347,8 @@ pub fn bind(ui: &MainWindow) {
     g.on_toggle_fullscreen(|| with_player(toggle_fullscreen));
     g.on_show_episodes(|| with_player(|p| p.show_episodes()));
     g.on_next(|| with_player(|p| p.play_next()));
+    g.on_dismiss_next_prompt(|| with_player(|p| p.dismiss_next_prompt()));
+    g.on_close_stats_overlay(|| with_player(|p| p.close_stats_overlay()));
     g.on_skip_intro(|| with_player(|p| p.skip_intro()));
     g.on_set_volume(|v| with_player(|p| p.set_volume(v as i64)));
     g.on_toggle_mute(|| with_player(|p| p.toggle_mute()));

@@ -62,6 +62,7 @@ export component TvButton inherits Rectangle {
     in property <string> text;
     in property <string> icon;
     in property <bool> focused;
+    in property <bool> primary;
     in property <bool> block;
     in property <length> font-size: Theme.sp(15);
     callback clicked();
@@ -75,7 +76,9 @@ export component TvButton inherits Rectangle {
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: self.height / 2;
-    background: lit ? Theme.accent : Theme.item;
+    background: lit ? Theme.accent : (root.primary ? #FFB54730 : Theme.item);
+    border-width: root.primary && !lit ? Theme.dp(1.2) : 0px;
+    border-color: Theme.accent;
     animate background { duration: Theme.anim; }
     row := HorizontalLayout {
         x: root.block ? Theme.dp(20) : (root.width - self.preferred-width) / 2;
@@ -91,8 +94,9 @@ export component TvButton inherits Rectangle {
         }
         label := Text {
             text: root.text;
-            color: root.lit ? Theme.accent-ink : Theme.text;
+            color: root.lit ? Theme.accent-ink : (root.primary ? Theme.accent : Theme.text);
             font-size: root.font-size;
+            font-weight: root.primary ? 700 : 500;
             vertical-alignment: center;
             overflow: elide;
         }

@@ -292,6 +292,36 @@ fn main_rows(a: &App) -> Vec<ItemSpec> {
             swatch: None,
         },
         ItemSpec {
+            key: "autoNext",
+            group: g_playback,
+            icon: "play",
+            title: tr("Auto-play next episode", "Automatski sledeća epizoda").into(),
+            value: yes_no(p.auto_next_episode(), tr("On", "Uključeno"), tr("Off", "Isključeno")),
+            summary: tr(
+                "Shows a countdown near the end of an episode and starts the next one automatically",
+                "Prikazuje odbrojavanje pred kraj epizode i automatski pušta sledeću",
+            )
+            .into(),
+            chevron: false,
+            muted_value: !p.auto_next_episode(),
+            swatch: None,
+        },
+        ItemSpec {
+            key: "seekStep",
+            group: g_playback,
+            icon: "forward",
+            title: tr("Quick seek step", "Korak brzog premotavanja").into(),
+            value: format!("{} s", p.seek_step_secs()),
+            summary: tr(
+                "Skip amount for Left/Right arrows and rewind/forward buttons in the player",
+                "Koliko sekundi preskaču strelice levo/desno i dugmad za premotavanje u plejeru",
+            )
+            .into(),
+            chevron: false,
+            muted_value: false,
+            swatch: None,
+        },
+        ItemSpec {
             key: "autoSoundEq",
             group: g_playback,
             icon: "equalizer",
@@ -910,6 +940,27 @@ fn activate(a: &App, key: &str) {
             dialogs::choose(tr("Skip intro", "Preskakanje uvoda"), &names, p.intro_mode() as i32, move |i| {
                 p.set_intro_mode(i as i64);
                 after_set(&app());
+            });
+        }
+        "autoNext" => {
+            let p2 = p.clone();
+            choose_bool(
+                tr("Auto-play next episode", "Automatski sledeća epizoda"),
+                [tr("Off", "Isključeno"), tr("On", "Uključeno")],
+                p.auto_next_episode(),
+                1,
+                move |v| p2.set_auto_next_episode(v),
+            );
+        }
+        "seekStep" => {
+            let opts = lumo_core::prefs::SEEK_STEP_OPTIONS;
+            let labels: Vec<String> = opts.iter().map(|s| format!("{s} s")).collect();
+            let cur = opts.iter().position(|&s| s == p.seek_step_secs()).unwrap_or(1) as i32;
+            dialogs::choose(tr("Quick seek step", "Korak brzog premotavanja"), &labels, cur, move |i| {
+                if let Some(&secs) = opts.get(i as usize) {
+                    p.set_seek_step_secs(secs);
+                    after_set(&app());
+                }
             });
         }
         "autoSoundEq" => {

@@ -59,6 +59,22 @@ impl SpeechTimeline {
         self.inner.lock().filled
     }
 
+    /// Oslobađa stare blokove (60 s) strogo pre `min_frame`, da duga reprodukcija ne gomila RAM.
+    /// `filled()` ostaje monoton (ne pada na 0 kad je analiza parkirana) da plejer ne pomisli da nema zvuka.
+    pub fn prune_before(&self, min_frame: i64) {
+        if min_frame <= CHUNK {
+            return;
+        }
+        let min_ci = min_frame / CHUNK;
+        let mut g = self.inner.lock();
+        g.chunks.retain(|&ci, _| ci + 1 > min_ci);
+    }
+
+    #[cfg(test)]
+    pub fn chunk_count(&self) -> usize {
+        self.inner.lock().chunks.len()
+    }
+
     /// Broj okvira sa podacima u [from, to).
     pub fn count(&self, from: i64, to: i64) -> usize {
         let g = self.inner.lock();

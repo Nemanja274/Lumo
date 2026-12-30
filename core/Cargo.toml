@@ -29,7 +29,6 @@ librqbit = { version = "9.1", default-features = false, features = ["disable-upl
 librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "fs"] }
 anyhow = "1"
-libloading = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

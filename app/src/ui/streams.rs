@@ -130,6 +130,16 @@ impl StreamsList {
     pub fn count(&self) -> usize {
         self.shown.len()
     }
+    /// Bira najbolji učitani izvor prema kvalitetu, broju seedera i vrsti uređaja.
+    pub fn best_entry(&self, a: &App) -> Option<Entry> {
+        let all: Vec<Stream> = self.shown.iter().map(|e| e.stream.clone()).collect();
+        let hidden = a.core.prefs.hidden_qualities();
+        let pref = if self.filter.is_empty() { None } else { Some(self.filter.as_str()) };
+        let low = lumo_core::prefs::is_low_ram_android();
+        let best = quality::pick_best_stream(&all, &hidden, pref, low)?;
+        let idx = all.iter().position(|s| std::ptr::eq(s, best))?;
+        self.shown.get(idx).cloned()
+    }
     pub fn chip_selected(&self) -> i32 {
         if self.filter.is_empty() {
             0
@@ -223,8 +233,9 @@ impl StreamsList {
                 let shown: Vec<Stream> = b.streams.into_iter().filter(|s| hidden.is_empty() || quality::allowed(s, &hidden)).collect();
                 hidden_count += n_all - shown.len();
                 if !shown.is_empty() {
-                    // ima torrent izvora za ugrađeni engine: sesija kreće dok korisnik bira
-                    if shown.iter().any(|s| s.is_torrent()) && !server_set {
+                    // Na desktopu sesija kreće unapred dok korisnik bira; na Androidu se torrent engine
+                    // pokreće tek kad korisnik zaista izabere torrent izvor (štedi ~15–25 MB RAM-a za HTTP/Debrid).
+                    if shown.iter().any(|s| s.is_torrent()) && !server_set && !cfg!(target_os = "android") {
                         lumo_core::torrent::engine().warm_up();
                     }
                     let items: Vec<Entry> = shown.into_iter().map(Entry::of).collect();

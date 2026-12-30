@@ -48,7 +48,7 @@ fn window_max_bytes() -> u64 {
 
 fn peer_limit_for_device(android_cap: usize, desktop_cap: usize) -> usize {
     if crate::prefs::is_low_ram_android() {
-        40
+        24
     } else if crate::paths::is_android() {
         android_cap
     } else {

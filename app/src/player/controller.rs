@@ -61,6 +61,7 @@ const P_TRACKS: u64 = 10;
 const P_AID: u64 = 11;
 const P_VOLUME: u64 = 13;
 const P_MUTE: u64 = 14;
+const P_CACHE_IDLE: u64 = 15;
 
 pub fn format_speed(bps: u64) -> String {
     if bps >= 1024 * 1024 {
@@ -87,9 +88,12 @@ pub struct Live {
     pub buffering: AtomicBool,
     pub paused: AtomicBool,
     pub buffered: AtomicI64,
+    pub cache_idle: AtomicBool,
     pub dur: AtomicI64,
     /// sinhronizacija sluša govor (uključena + prikazan titl sa addona)
     pub sync_wanted: AtomicBool,
+    /// do kog vremena videa (ms) druga mpv instanca može biti parkirana (0 = mora da radi)
+    pub sync_park_until_ms: AtomicI64,
     pub intro: Mutex<Option<Arc<IntroSession>>>,
 }
 
@@ -142,6 +146,8 @@ pub struct Timers {
     pub hide: slint::Timer,
     pub ready: slint::Timer,
     pub tick_delay: slint::Timer,
+    pub next_ep: slint::Timer,
+    pub stats_overlay: slint::Timer,
 }
 
 impl Default for Timers {
@@ -161,6 +167,8 @@ impl Default for Timers {
             hide: Default::default(),
             ready: Default::default(),
             tick_delay: Default::default(),
+            next_ep: Default::default(),
+            stats_overlay: Default::default(),
         }
     }
 }
@@ -192,6 +200,14 @@ pub struct Player {
     pub sub_lines: Vec<subtitles::Line>,
     pub has_next: bool,
     pub has_episodes: bool,
+    pub next_prompt_visible: bool,
+    pub next_prompt_title: String,
+    pub next_prompt_label: String,
+    pub next_prompt_progress: f32,
+    next_prompt_dismissed: bool,
+    next_prompt_started: Option<(Instant, i64)>,
+    pub stats_overlay_open: bool,
+    pub stats_overlay_text: String,
     pub pending_seek: i64,
     pub resize_idx: usize,
     pub volume: i64,
@@ -215,6 +231,7 @@ pub struct Player {
     pfc: bool,
     core_idle: bool,
     seeking: bool,
+    cache_idle: bool,
 
     // torrent
     torrent_hash: Option<String>,
@@ -358,6 +375,14 @@ impl Player {
             sub_lines: vec![],
             has_next: false,
             has_episodes: false,
+            next_prompt_visible: false,
+            next_prompt_title: String::new(),
+            next_prompt_label: String::new(),
+            next_prompt_progress: -1.0,
+            next_prompt_dismissed: false,
+            next_prompt_started: None,
+            stats_overlay_open: false,
+            stats_overlay_text: String::new(),
             pending_seek: -1,
             resize_idx: 0,
             volume,
@@ -379,6 +404,7 @@ impl Player {
             pfc: false,
             core_idle: false,
             seeking: false,
+            cache_idle: false,
             torrent_hash: None,
             torrent_name: None,
             torrent_size: 0,
@@ -458,11 +484,14 @@ impl Player {
         l.buffering.store(self.buffering, Ordering::Relaxed);
         l.paused.store(self.paused, Ordering::Relaxed);
         l.buffered.store(self.buffered, Ordering::Relaxed);
+        l.cache_idle.store(self.cache_idle, Ordering::Relaxed);
         l.dur.store(self.dur, Ordering::Relaxed);
         l.sync_wanted.store(
             self.core.prefs.auto_sub_sync() && self.tap.enabled.load(Ordering::Relaxed) && self.current_sub.is_some(),
             Ordering::Relaxed,
         );
+        let park_until = self.tracker_pub.as_ref().map(|p| p.read().park_until_ms).unwrap_or(0);
+        l.sync_park_until_ms.store(park_until, Ordering::Relaxed);
         *l.intro.lock() = self.intro_session.clone();
     }
 
@@ -524,6 +553,14 @@ impl Player {
             ("keep-open".into(), "yes".into()),
             ("idle".into(), "yes".into()),
             ("osc".into(), "no".into()),
+            ("load-scripts".into(), "no".into()),
+            ("load-stats-overlay".into(), "no".into()),
+            ("load-console".into(), "no".into()),
+            ("load-commands".into(), "no".into()),
+            ("load-positioning".into(), "no".into()),
+            ("load-context-menu".into(), "no".into()),
+            ("load-select".into(), "no".into()),
+            ("load-auto-profiles".into(), "no".into()),
             ("input-default-bindings".into(), "no".into()),
             ("input-vo-keyboard".into(), "no".into()),
             ("config".into(), "no".into()),
@@ -567,7 +604,7 @@ impl Player {
                 opts.push(("vd-lavc-dr".into(), "no".into()));
                 opts.push(("vd-lavc-threads".into(), "2".into()));
                 opts.push(("ad-lavc-threads".into(), "1".into()));
-                opts.push(("demuxer-readahead-secs".into(), "12".into()));
+                opts.push(("demuxer-readahead-secs".into(), "20".into()));
                 opts.push(("gpu-shader-cache".into(), "no".into()));
                 opts.push(("icc-profile-auto".into(), "no".into()));
                 opts.push(("deband".into(), "no".into()));
@@ -577,6 +614,10 @@ impl Player {
                 opts.push(("dscale".into(), "bilinear".into()));
                 opts.push(("cscale".into(), "bilinear".into()));
                 opts.push(("dither".into(), "no".into()));
+            } else {
+                // 64-bit Android: 10-bitni FBO čuva pun HDR10 kvalitet (4× preciznije od 8-bit SDR),
+                // a zauzima duplo manje GPU VRAM-a od 16-bit float rgba16f (4 B/px umesto 8 B/px).
+                opts.push(("fbo-format".into(), "rgb10_a2".into()));
             }
             opts.retain(|(k, _)| k != "screenshot-directory");
             #[cfg(target_os = "android")]
@@ -612,6 +653,7 @@ impl Player {
             (P_EOF, "eof-reached", FMT_FLAG),
             (P_SEEKING, "seeking", FMT_FLAG),
             (P_CACHE, "demuxer-cache-time", FMT_DOUBLE),
+            (P_CACHE_IDLE, "demuxer-cache-idle", FMT_FLAG),
             (P_SEEKABLE, "seekable", FMT_FLAG),
             (P_TRACKS, "track-list", FMT_NODE),
             (P_AID, "aid", FMT_INT64),
@@ -788,25 +830,6 @@ impl Player {
         super::page::push_sub_style(self);
     }
 
-    pub fn warm_up(&mut self) {
-        if mpv::api().is_ok() {
-            // bez dijaloga o grešci pri pokretanju aplikacije
-            let had = self.mpv_failed.is_some();
-            if !had {
-                let _ = self.ensure_mpv_quiet();
-            }
-        }
-    }
-
-    fn ensure_mpv_quiet(&mut self) -> bool {
-        // isti kao ensure_mpv, ali bez dijaloga (pri pokretanju)
-        let active = self.active;
-        self.active = false;
-        let ok = self.ensure_mpv();
-        self.active = active;
-        ok
-    }
-
     fn m(&self) -> Option<&Arc<Mpv>> {
         self.mpv.as_ref()
     }
@@ -826,6 +849,7 @@ impl Player {
                 self.file_loaded = false;
                 self.restarted = false;
                 self.eof = false;
+                self.cache_idle = false;
                 self.update_buffering();
             }
             Event::FileLoaded => {
@@ -856,9 +880,14 @@ impl Player {
         match id {
             P_TIME => {
                 if let Some(t) = v.as_f64() {
-                    self.time_pos_ms = (t * 1000.0) as i64;
+                    let ms = (t * 1000.0) as i64;
+                    let changed = ms != self.time_pos_ms;
+                    self.time_pos_ms = ms;
                     if self.pending_seek < 0 {
                         self.pos = self.time_pos_ms;
+                    }
+                    if changed && self.paused && self.current_sub.is_some() {
+                        self.sub_tick();
                     }
                 }
             }
@@ -905,6 +934,7 @@ impl Player {
                 }
             }
             P_CACHE => self.buffered = v.as_f64().map(|d| (d * 1000.0) as i64).unwrap_or(0),
+            P_CACHE_IDLE => self.cache_idle = v.as_bool().unwrap_or(false),
             P_SEEKABLE => {
                 self.seekable = v.as_bool().unwrap_or(false);
                 self.changed();
@@ -974,13 +1004,16 @@ impl Player {
                 }
             }
         }
-        // Na 32-bitnom Androidu / uređajima sa malo RAM-a oslobodi keširane postere (30–50 MB)
-        // pre pokretanja libmpv + MediaCodec-a; slike se po izlasku odmah vraćaju iz disk keša.
-        if cfg!(target_os = "android") && (cfg!(target_pointer_width = "32") || lumo_core::prefs::total_ram_bytes() < (5u64 << 29)) {
+        // Oslobodi RAM keš postera dok plejer zauzima ceo ekran: na Androidu kompletno (18–28 MB),
+        // na desktopu na 25% (štedi ~40–100 MB); sve slike se po izlasku odmah vraćaju iz disk keša.
+        if cfg!(target_os = "android") {
             crate::ui::images::images().borrow_mut().clear();
-            self.core.cache_clear();
-            #[cfg(target_os = "android")]
-            crate::android::purge_allocator();
+            if cfg!(target_pointer_width = "32") || lumo_core::prefs::total_ram_bytes() < (5u64 << 29) {
+                self.core.cache_clear();
+            }
+            crate::platform::purge_allocator();
+        } else {
+            crate::ui::images::images().borrow_mut().trim_to_fraction(4);
         }
         if !self.ensure_mpv() {
             return;
@@ -1001,8 +1034,9 @@ impl Player {
             self.load_meta();
         }
         timer_repeat(&self.timers.save, 15_000, |p| p.save_tick());
-        timer_repeat(&self.timers.pos, 250, |p| p.position_changed());
+        timer_repeat(&self.timers.pos, 250, |p| p.pos_tick());
         timer_repeat(&self.timers.analysis, 2_000, |p| p.check_analysis());
+        timer_repeat(&self.timers.next_ep, 1_000, |p| p.check_next_prompt());
         if self.core.prefs.auto_sub_sync() {
             self.start_auto_sync();
         }
@@ -1052,6 +1086,8 @@ impl Player {
             &self.timers.analysis,
             &self.timers.hide,
             &self.timers.ready,
+            &self.timers.next_ep,
+            &self.timers.stats_overlay,
         ] {
             t.stop();
         }
@@ -1080,6 +1116,14 @@ impl Player {
         self.intro_a = -1.0;
         self.intro_b = -1.0;
         self.skip_visible = false;
+        self.next_prompt_visible = false;
+        self.next_prompt_title.clear();
+        self.next_prompt_label.clear();
+        self.next_prompt_progress = -1.0;
+        self.next_prompt_dismissed = false;
+        self.next_prompt_started = None;
+        self.stats_overlay_open = false;
+        self.stats_overlay_text.clear();
         self.current_sub = None;
         self.current_sub_ref = None;
         self.controls_visible = false;
@@ -1091,8 +1135,9 @@ impl Player {
         self.external_after_prepare = false;
         crate::platform::audio_equalizer(false);
         video::set_visible(false);
+        self.release_mpv();
         if cfg!(target_os = "android") {
-            self.release_mpv();
+            crate::platform::purge_allocator();
         }
         self.update_awake();
         self.changed();
@@ -1207,6 +1252,11 @@ impl Player {
         self.file_loaded = false;
         self.restarted = false;
         self.eof = false;
+        self.cache_idle = false;
+        self.next_prompt_visible = false;
+        self.next_prompt_progress = -1.0;
+        self.next_prompt_dismissed = false;
+        self.next_prompt_started = None;
         self.dur = 0;
         self.pos = start_pos;
         self.time_pos_ms = start_pos;
@@ -1498,7 +1548,11 @@ impl Player {
 
     fn on_playing_changed(&mut self) {
         if self.paused {
+            self.timers.sub.stop();
             self.save_progress(-1);
+        } else if self.current_sub.is_some() {
+            timer_repeat(&self.timers.sub, 100, |p| p.sub_tick());
+            self.sub_tick();
         }
     }
 
@@ -1672,13 +1726,26 @@ impl Player {
         self.time_pos_ms = to;
         let _ = m.command(&["seek", &format!("{:.3}", to as f64 / 1000.0), "absolute+keyframes"]);
         self.analysis_seeked(to);
+        self.last_cue_key = None;
+        if self.current_sub.is_some() {
+            self.sub_tick();
+        }
         self.position_changed();
         self.sync_live();
+    }
+
+    fn pos_tick(&mut self) {
+        // Dok su kontrole sakrivene preko celog ekrana, traka napretka i sat nisu vidljivi —
+        // nema potrebe za formatiranjem stringova i osvežavanjem Slint propertija 4× u sekundi.
+        if self.controls_visible || self.pending_seek >= 0 {
+            self.position_changed();
+        }
     }
 
     pub fn set_controls_visible(&mut self, v: bool) {
         self.controls_visible = v;
         if v {
+            self.position_changed();
             if self.torrent_hash.is_some() && !self.timers.stats.running() {
                 timer_repeat(&self.timers.stats, 1_000, |p| p.stats_tick());
                 self.stats_tick();
@@ -1796,8 +1863,191 @@ impl Player {
     }
 
     pub fn play_next(&mut self) {
+        self.next_prompt_visible = false;
+        self.next_prompt_progress = -1.0;
+        self.next_prompt_started = None;
+        self.next_prompt_dismissed = true;
+        super::page::push_next_prompt(self);
         if let Some(n) = self.next_video() {
             self.play_episode(n, tr("Next episode", "Sledeća epizoda"));
+        }
+    }
+
+    pub fn dismiss_next_prompt(&mut self) {
+        self.next_prompt_dismissed = true;
+        self.next_prompt_visible = false;
+        self.next_prompt_progress = -1.0;
+        self.next_prompt_started = None;
+        super::page::push_next_prompt(self);
+    }
+
+    /// Odbrojavanje za sledeću epizodu u poslednjih 35 s epizode (uz opciju u Podešavanjima).
+    fn check_next_prompt(&mut self) {
+        if !self.active || !self.has_next || self.external_mode || self.dur < 120_000 || self.next_loading || self.eof {
+            if self.next_prompt_visible {
+                self.next_prompt_visible = false;
+                self.next_prompt_progress = -1.0;
+                self.next_prompt_started = None;
+                super::page::push_next_prompt(self);
+            }
+            return;
+        }
+        let rem_ms = self.dur - self.time_pos_ms;
+        if rem_ms > 45_000 {
+            self.next_prompt_dismissed = false;
+            if self.next_prompt_visible {
+                self.next_prompt_visible = false;
+                self.next_prompt_progress = -1.0;
+                self.next_prompt_started = None;
+                super::page::push_next_prompt(self);
+            }
+            return;
+        }
+        if self.next_prompt_dismissed || self.buffering || self.episodes_open || self.sub_style_open || self.skip_visible {
+            if self.next_prompt_visible {
+                self.next_prompt_visible = false;
+                self.next_prompt_progress = -1.0;
+                self.next_prompt_started = None;
+                super::page::push_next_prompt(self);
+            }
+            return;
+        }
+        if rem_ms <= 35_000 && rem_ms > 1_500 {
+            let Some(nxt) = self.next_video() else { return };
+            let auto = self.core.prefs.auto_next_episode();
+            let title = nxt.label();
+            let (label, progress) = if auto {
+                if self.paused {
+                    self.next_prompt_started = None;
+                    (tr("Play now", "Pusti odmah").to_string(), -1.0)
+                } else {
+                    let (started, total_wait) = *self
+                        .next_prompt_started
+                        .get_or_insert_with(|| (Instant::now(), 10i64.min((rem_ms / 1000).max(3))));
+                    let elapsed = started.elapsed().as_secs() as i64;
+                    let left = total_wait - elapsed;
+                    if left <= 0 {
+                        self.play_next();
+                        return;
+                    }
+                    let prog = (left as f32 / total_wait.max(1) as f32).clamp(0.0, 1.0);
+                    (format!("{} ({left} s)", tr("Play now", "Pusti odmah")), prog)
+                }
+            } else {
+                self.next_prompt_started = None;
+                (tr("Next episode", "Sledeća epizoda").to_string(), -1.0)
+            };
+            let changed = !self.next_prompt_visible
+                || self.next_prompt_title != title
+                || self.next_prompt_label != label
+                || (self.next_prompt_progress - progress).abs() > 0.001;
+            self.next_prompt_visible = true;
+            self.next_prompt_title = title;
+            self.next_prompt_label = label;
+            self.next_prompt_progress = progress;
+            if changed {
+                super::page::push_next_prompt(self);
+            }
+        }
+    }
+
+    pub fn toggle_stats_overlay(&mut self) {
+        self.stats_overlay_open = !self.stats_overlay_open;
+        if self.stats_overlay_open {
+            self.refresh_stats_overlay();
+            timer_repeat(&self.timers.stats_overlay, 1_000, |p| p.refresh_stats_overlay());
+        } else {
+            self.timers.stats_overlay.stop();
+            self.stats_overlay_text.clear();
+            super::page::push_stats_overlay(self);
+        }
+    }
+
+    pub fn close_stats_overlay(&mut self) {
+        if self.stats_overlay_open {
+            self.toggle_stats_overlay();
+        }
+    }
+
+    fn refresh_stats_overlay(&mut self) {
+        if !self.stats_overlay_open || !self.active {
+            self.timers.stats_overlay.stop();
+            return;
+        }
+        let mut lines: Vec<String> = Vec::with_capacity(6);
+        if let Some(m) = self.m() {
+            let vw = m.get_int("video-params/w").unwrap_or(0);
+            let vh = m.get_int("video-params/h").unwrap_or(0);
+            let vcodec = m
+                .get_str("video-format")
+                .or_else(|| m.get_str("video-codec-name"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "?".into());
+            let hw = m.get_str("hwdec-current").filter(|s| !s.is_empty()).unwrap_or_else(|| "sw".into());
+            let fps = m.get_double("estimated-vf-fps").or_else(|| m.get_double("container-fps")).unwrap_or(0.0);
+            let drops = m.get_int("frame-drop-count").unwrap_or(0);
+            lines.push(format!("Video: {vw}×{vh} · {vcodec} · hw={hw} · {fps:.1} fps · drop {drops}"));
+
+            let acodec = m.get_str("audio-codec-name").unwrap_or_else(|| "?".into());
+            let ach = m.get_int("audio-params/channel-count").unwrap_or(0);
+            let asr = m.get_int("audio-params/samplerate").unwrap_or(0);
+            let eq = if self.core.prefs.auto_sound_eq() { "EQ ON" } else { "EQ off" };
+            lines.push(format!("Audio: {acodec} · {ach} ch · {} kHz · {eq}", asr / 1000));
+
+            let cache_s = m.get_double("demuxer-cache-duration").unwrap_or(0.0);
+            let fw_bytes = m
+                .get_node("demuxer-cache-state")
+                .and_then(|v| v.get("fw-bytes").and_then(|x| x.as_i64()))
+                .unwrap_or(0);
+            let cache_mb = fw_bytes as f64 / 1_048_576.0;
+            let vbr = m.get_double("video-bitrate").unwrap_or(0.0) / 1_000_000.0;
+            let idle = if self.cache_idle { "full" } else { "fill" };
+            if vbr > 0.05 {
+                lines.push(format!("Cache: {cache_s:.1} s ({cache_mb:.1} MB, {idle}) · {vbr:.1} Mbps"));
+            } else {
+                lines.push(format!("Cache: {cache_s:.1} s ({cache_mb:.1} MB, {idle})"));
+            }
+        }
+        if let Some(h) = &self.torrent_hash {
+            if let Some(st) = torrent::engine().status(h) {
+                lines.push(format!("Torrent: {} · {} peers", format_speed(st.download_rate), st.peers));
+            }
+        }
+        let sync_line = if !self.core.prefs.auto_sub_sync() {
+            "Auto-sync: off".into()
+        } else if self.current_sub_ref.is_none() {
+            "Auto-sync: embedded / no addon sub".into()
+        } else if let Some(pub_st) = &self.tracker_pub {
+            let p = pub_st.read();
+            let held = self.analyzer.as_ref().is_some_and(|a| a.held());
+            if p.locked {
+                let parked = p.park_until_ms > self.time_pos_ms;
+                let state = if parked {
+                    format!("parked → {}", format_time(p.park_until_ms))
+                } else if held {
+                    "held".into()
+                } else {
+                    "active".into()
+                };
+                format!("Auto-sync: {} · {:.3}× · {state}", subsync::label(p.offset_ms), p.scale)
+            } else if held {
+                "Auto-sync: waiting for buffer".into()
+            } else {
+                format!("Auto-sync: {}", p.status)
+            }
+        } else {
+            "Auto-sync: listening…".into()
+        };
+        lines.push(sync_line);
+
+        if let Some(rss_mb) = process_rss_mb() {
+            lines.push(format!("RAM (RSS): {rss_mb:.1} MB"));
+        }
+
+        let txt = lines.join("\n");
+        if txt != self.stats_overlay_text {
+            self.stats_overlay_text = txt;
+            super::page::push_stats_overlay(self);
         }
     }
 
@@ -2091,7 +2341,9 @@ impl Player {
                                 let t = format!("{}: {} · {}{auto}", tr("Subtitles", "Titl"), lang::display(Some(&r.lang)), r.origin);
                                 p.show_hint(&t, if auto.is_empty() { 2_500 } else { 4_000 }, false);
                             }
-                            timer_repeat(&p.timers.sub, 100, |p| p.sub_tick());
+                            if !p.paused {
+                                timer_repeat(&p.timers.sub, 100, |p| p.sub_tick());
+                            }
                             p.sub_tick();
                             p.sync_live();
                         }
@@ -2278,14 +2530,25 @@ impl Player {
 
     pub fn show_audio_menu(&mut self) {
         let eq_on = self.core.prefs.auto_sound_eq();
-        let mut options: Vec<(String, Action)> = vec![(
-            format!(
-                "{} · {}",
-                tr("Auto sound equalizer", "Automatski ekvilajzer"),
-                if eq_on { tr("On", "Uključen") } else { tr("Off", "Isključen") }
+        let stats_on = self.stats_overlay_open;
+        let mut options: Vec<(String, Action)> = vec![
+            (
+                format!(
+                    "{} · {}",
+                    tr("Auto sound equalizer", "Automatski ekvilajzer"),
+                    if eq_on { tr("On", "Uključen") } else { tr("Off", "Isključen") }
+                ),
+                Box::new(|| with_player(|p| p.toggle_audio_eq())),
             ),
-            Box::new(|| with_player(|p| p.toggle_audio_eq())),
-        )];
+            (
+                format!(
+                    "{} · {}",
+                    tr("Playback stats", "Statistika plejera"),
+                    if stats_on { tr("On", "Uključena") } else { tr("Off", "Isključena") }
+                ),
+                Box::new(|| with_player(|p| p.toggle_stats_overlay())),
+            ),
+        ];
         let tracks: Vec<Value> = self.tracks.iter().filter(|t| t.get("type").and_then(|v| v.as_str()) == Some("audio")).cloned().collect();
         for t in tracks {
             let tid = t.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -2306,6 +2569,10 @@ impl Player {
 
     fn audio_track_changed(&mut self) {
         let idx = self.current_aid();
+        self.live.sync_park_until_ms.store(0, Ordering::Relaxed);
+        if let Some(tr) = &self.tracker {
+            tr.lock().on_seek();
+        }
         if let Some(a) = &self.analyzer {
             if idx != a.stream() {
                 a.set_stream(idx, self.time_pos_ms);
@@ -2366,6 +2633,7 @@ impl Player {
         let on = !self.core.prefs.auto_sub_sync();
         self.core.prefs.set_auto_sub_sync(on);
         if on {
+            self.live.sync_park_until_ms.store(0, Ordering::Relaxed);
             self.tap.enabled.store(true, Ordering::SeqCst);
             self.start_auto_sync();
             // analiza je možda već daleko ispred (radila je zbog uvoda): kreće odavde
@@ -2483,6 +2751,16 @@ impl Player {
         if Some((pos_ms, heard_ms)) == self.auto_last_filled {
             return;
         }
+        // Dok je analiza zvuka parkirana i nije stigao nov zvuk, ne budi pozadinsku nit svake sekunde
+        // (sub_tick već čita `tracker_pub.segs` direktno).
+        if self.auto_last_filled.is_some_and(|(_, prev_h)| prev_h == heard_ms) {
+            if let Some(pub_st) = &self.tracker_pub {
+                let p = pub_st.read();
+                if p.locked && !p.backlog && p.park_until_ms > 0 && pos_ms < p.park_until_ms {
+                    return;
+                }
+            }
+        }
         self.auto_last_filled = Some((pos_ms, heard_ms));
         let total = self.heard_frames();
         let key = Arc::as_ptr(&track) as usize;
@@ -2524,6 +2802,7 @@ impl Player {
                         return;
                     }
                     p.save_sync_map(&tracker);
+                    p.sync_live();
                     let (backlog, locked, confident, scale, seg) = {
                         let t = tracker.lock();
                         (t.backlog, t.locked, t.confident, t.scale, t.seg_at(pos_ms))
@@ -2756,7 +3035,7 @@ impl Player {
             _ => self.set_mark(-1.0, -1.0),
         }
         self.check_intro();
-        if self.intro_range.is_some() && lumo_core::prefs::is_low_ram_android() {
+        if self.intro_range.is_some() {
             self.update_analysis(None);
         }
     }
@@ -2802,6 +3081,9 @@ impl Player {
         self.pos = r.1;
         self.analysis_seeked(r.1);
         self.last_cue_key = None;
+        if self.current_sub.is_some() {
+            self.sub_tick();
+        }
         self.intro_auto_done = true;
         self.intro_skipped = true;
         self.set_skip_visible(false);
@@ -2879,14 +3161,21 @@ impl Player {
             }
         });
         // uvod: samo dok sesija sluša; sinhronizacija: dok je uključena i prikazan je titl sa addona
+        // (parkira se kad SyncTracker potvrdi stabilno sidro i već ima dovoljno analiziranog zvuka unapred)
         let wanted: Box<dyn Fn(i64) -> bool + Send + Sync> = Box::new(move |ms| {
             if live2.sync_wanted.load(Ordering::Relaxed) {
-                return true;
+                let park_until = live2.sync_park_until_ms.load(Ordering::Relaxed);
+                let play_now = live2.time_pos_ms.load(Ordering::Relaxed);
+                if park_until <= 0 || play_now >= park_until {
+                    return true;
+                }
             }
             let s = live2.intro.lock().clone();
             s.is_some_and(|s| !s.closed() && s.needs_audio(Some(ms)))
         });
         let is_remote_http = url.starts_with("http") && !url.contains("peek=1");
+        let low_ram = lumo_core::prefs::is_low_ram_android();
+        let min_cache_ms = if low_ram { 2_500 } else { ANALYSIS_MIN_CACHE_MS };
         let use_hold = is_remote_http || cfg!(target_os = "android");
         let hold: Option<Box<dyn Fn() -> bool + Send + Sync>> = if use_hold {
             Some(Box::new(move || {
@@ -2912,7 +3201,12 @@ impl Player {
                 if b <= 0 || (d > 0 && b >= d - 2_000) {
                     return false;
                 }
-                b - t < ANALYSIS_MIN_CACHE_MS
+                // Ako je demuxer bafer već pun (cache_idle = true), glavni plejer ne vuče mrežu —
+                // ne blokiraj analizu ni na 32-bitnom uređaju sa malim baferom (12 MiB) i velikim bitrate-om.
+                if l.cache_idle.load(Ordering::Relaxed) && b - t >= 1_000 {
+                    return false;
+                }
+                b - t < min_cache_ms
             }))
         } else {
             None
@@ -2937,6 +3231,10 @@ impl Player {
     }
 
     fn analysis_seeked(&mut self, to: i64) {
+        self.live.sync_park_until_ms.store(0, Ordering::Relaxed);
+        if let Some(tr) = &self.tracker {
+            tr.lock().on_seek();
+        }
         let Some(a) = &self.analyzer else { return };
         // skok unazad pre analiziranog dela ili daleko unapred: analiza kreće odatle
         if to < a.segment_start_ms() - 1_000 || to > a.position_ms() + 12_000 {
@@ -3043,6 +3341,54 @@ pub fn describe_audio(t: &Value) -> String {
         "Audio".into()
     } else {
         parts.join(" · ")
+    }
+}
+
+/// Trenutni fizički RAM procesa (MB) za prikaz u „Statistika plejera“ (bez dodatnih biblioteka).
+fn process_rss_mb() -> Option<f64> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let txt = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in txt.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                let kb: f64 = rest.trim().trim_end_matches("kB").trim().parse().ok()?;
+                return Some(kb / 1024.0);
+            }
+        }
+        None
+    }
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct ProcessMemoryCounters {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set_size: usize,
+            working_set_size: usize,
+            quota_peak_paged_pool_usage: usize,
+            quota_paged_pool_usage: usize,
+            quota_peak_non_paged_pool_usage: usize,
+            quota_non_paged_pool_usage: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32GetProcessMemoryInfo(process: isize, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
+        }
+        let mut pmc: ProcessMemoryCounters = unsafe { std::mem::zeroed() };
+        pmc.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) };
+        if ok != 0 && pmc.working_set_size > 0 {
+            Some(pmc.working_set_size as f64 / 1_048_576.0)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+    {
+        None
     }
 }
 

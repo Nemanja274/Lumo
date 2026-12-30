@@ -17,10 +17,13 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub const LOOKAHEAD_MS: i64 = if cfg!(all(target_os = "android", target_pointer_width = "32")) { 60_000 } else { 150_000 };
+// Analiza ide do 150 s unapred i na 32-bitnom Androidu: SyncTracker traži 90–150 s za proveru
+// FPS brzine (SCALE_MIN_S), verifikaciju skokova i samopopravku (SpeechTimeline za 150 s je ~30 KB,
+// dok mpv demuxer na Androidu ostaje ograničen na 1 MiB).
+pub const LOOKAHEAD_MS: i64 = 150_000;
 pub const BEHIND_RESTART_MS: i64 = 12_000;
 const RETRY_MS: u64 = 4_000;
-const PARK_AFTER_S: f64 = if cfg!(target_os = "android") { 5.0 } else { 20.0 };
+const PARK_AFTER_S: f64 = if cfg!(target_os = "android") { 5.0 } else { 10.0 };
 const HOLD_POLL_MS: u64 = 250;
 pub const RATE: i64 = 16_000;
 
@@ -330,9 +333,7 @@ impl AudioAnalyzer {
         }
         let s2 = sh.clone();
         let w = Worker { url, headers, user_agent, play: play_pos_ms, tap, wanted, hold, sh: s2 };
-        let stack = if lumo_core::prefs::is_low_ram_android() {
-            256 * 1024
-        } else if cfg!(target_os = "android") {
+        let stack = if cfg!(target_os = "android") {
             512 * 1024
         } else {
             1 << 20
@@ -508,6 +509,15 @@ impl Worker {
         let opts: Vec<(&str, String)> = vec![
             ("config", "no".into()),
             ("terminal", "no".into()),
+            ("osc", "no".into()),
+            ("load-scripts", "no".into()),
+            ("load-stats-overlay", "no".into()),
+            ("load-console", "no".into()),
+            ("load-commands", "no".into()),
+            ("load-positioning", "no".into()),
+            ("load-context-menu", "no".into()),
+            ("load-select", "no".into()),
+            ("load-auto-profiles", "no".into()),
             ("input-default-bindings", "no".into()),
             ("ytdl", "no".into()),
             ("vid", "no".into()),
@@ -539,7 +549,12 @@ impl Worker {
             ("start", if start_ms > 0 { format!("{:.3}", start_ms as f64 / 1000.0) } else { "0".into() }),
         ];
         for (k, v) in opts {
-            m.set_option(k, &v)?;
+            // Neke novije load-* opcije (npr. load-context-menu) ne postoje u starijim libmpv verzijama.
+            if let Err(e) = m.set_option(k, &v) {
+                if !k.starts_with("load-") {
+                    return Err(e);
+                }
+            }
         }
         if !hdrs.is_empty() {
             m.set_option("http-header-fields", &hdrs.join(","))?;
@@ -575,6 +590,9 @@ impl Worker {
         m.destroy();
         done.store(true, Ordering::SeqCst);
         let _ = drain.join();
+        if matches!(res, Ok(Outcome::Park | Outcome::End)) {
+            crate::platform::purge_allocator();
+        }
         res
     }
 
